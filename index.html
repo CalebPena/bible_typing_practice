@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bible Type Practice</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <a href="index.html" id="home-link" class="logo" aria-label="Bible Type home">bible<span class="accent">type</span></a>
+            <div class="header-controls">
+                <span class="version-label">ESV</span>
+                <div class="separator"></div>
+                <a href="#practice-history" class="control-btn" aria-label="View passage stats">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:block">
+                        <path d="M18 20V10M12 20V4M6 20v-6"></path>
+                    </svg>
+                </a>
+                <div class="stats-visibility-control">
+                    <button id="stats-toggle" class="control-btn" aria-label="Choose visible stats" aria-haspopup="dialog" aria-expanded="false" aria-controls="stats-menu">
+                        <svg class="icon eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                        <svg class="icon chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </button>
+                    <div id="stats-menu" class="stats-menu" hidden>
+                        <div class="stats-menu-title">Show on page</div>
+                        <label class="stats-option"><input type="checkbox" data-stat-visibility="wpm"><span class="checkbox-mark"></span><span>WPM</span></label>
+                        <label class="stats-option"><input type="checkbox" data-stat-visibility="cleanWpm"><span class="checkbox-mark"></span><span>CWPM</span></label>
+                        <label class="stats-option"><input type="checkbox" data-stat-visibility="accuracy"><span class="checkbox-mark"></span><span>Accuracy</span></label>
+                        <label class="stats-option"><input type="checkbox" data-stat-visibility="timer"><span class="checkbox-mark"></span><span>Timer</span></label>
+                        <label class="stats-option"><input type="checkbox" data-stat-visibility="chapterProgress"><span class="checkbox-mark"></span><span>Chapter progress</span></label>
+                        <label class="stats-option"><input type="checkbox" data-stat-visibility="bottomInfo"><span class="checkbox-mark"></span><span>Bottom info</span></label>
+                    </div>
+                </div>
+                <a id="open-bible" href="https://www.biblegateway.com/passage/?search=Genesis%201&version=ESV" target="_blank" rel="noopener noreferrer" class="control-btn" aria-label="Open current chapter on Bible Gateway">
+                    <svg class="icon external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                        <polyline points="15 3 21 3 21 9"></polyline>
+                        <line x1="10" y1="14" x2="21" y2="3"></line>
+                    </svg>
+                </a>
+                <button id="copy-context" class="control-btn" aria-label="Copy context for AI" aria-haspopup="true" aria-expanded="false">
+                    <svg class="icon copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                </button>
+                <div id="copy-menu" class="copy-menu" hidden>
+                    <button type="button" data-copy-action="last-verse">copy last verse</button>
+                    <button type="button" data-copy-action="current-verse">copy current verse</button>
+                    <button type="button" data-copy-action="meaning-previous-chapter">what is the meaning?</button>
+                    <button type="button" data-copy-action="current-chapter-summary">summarize current chapter so far</button>
+                    <button type="button" data-copy-action="previous-chapter-summary">summarize previous chapter</button>
+                </div>
+                <button id="theme-toggle" class="control-btn" aria-label="Toggle theme">
+                    <svg class="icon sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="5"></circle>
+                        <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path>
+                    </svg>
+                    <svg class="icon moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                </button>
+            </div>
+        </header>
+
+        <div id="home-page">
+        <div class="home-heading">
+            <h1>your passages</h1>
+            <button id="create-passage" class="next-btn" aria-haspopup="dialog" aria-controls="create-passage-dialog">+ create new</button>
+        </div>
+        <dialog id="create-passage-dialog" class="create-passage-dialog" aria-labelledby="create-passage-title">
+        <h2 id="create-passage-title">create new passage</h2>
+        <form id="passage-form" class="practice-controls new-passage-form">
+            <label>book<select id="book-select"></select></label>
+            <label>chapter<input id="chapter-select" type="number" min="1" value="1" required></label>
+            <label>from verse<input id="verse-select" type="number" min="1" value="1" required></label>
+            <label>to verse<input id="end-verse-select" type="number" min="1" placeholder="same"></label>
+            <div class="create-passage-actions">
+                <button class="practice-cancel-btn" id="restart-practice" type="button">cancel</button>
+                <button class="practice-start-btn" type="submit">start practice <span aria-hidden="true">→</span></button>
+            </div>
+        </form>
+        <p id="practice-message" role="status"></p>
+        </dialog>
+        <div id="recent-passages" class="passage-grid" aria-label="Recent passages"></div>
+        </div>
+        <div id="typing-page" hidden>
+        <div class="stats-bar">
+            <div class="stat" data-stat-display="wpm">
+                <span id="wpm" class="stat-value">0</span>
+                <span class="stat-label">wpm</span>
+            </div>
+            <div class="stat" data-stat-display="cleanWpm">
+                <span id="clean-wpm" class="stat-value">0</span>
+                <span class="stat-label" title="Correction-adjusted words per minute">cwpm</span>
+            </div>
+            <div class="stat" data-stat-display="accuracy">
+                <span id="accuracy" class="stat-value">100</span>
+                <span class="stat-label">acc</span>
+            </div>
+            <div class="stat" data-stat-display="timer">
+                <span id="timer" class="stat-value">0</span>
+                <span class="stat-label">sec</span>
+            </div>
+        </div>
+
+        <div class="location-bar">
+            <span id="current-location">Genesis 1</span>
+            <span class="progress-text" id="progress-toggle" role="button" tabindex="0" title="Toggle progress display">
+                <span id="chapter-progress">0/0</span>
+            </span>
+        </div>
+
+        <main id="typing-area" class="typing-area" tabindex="0">
+            <div class="words-wrapper">
+                <div id="words" class="words"></div>
+            </div>
+            <input
+                id="hidden-input"
+                class="hidden-input"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+            />
+        </main>
+        <p id="typing-message" class="typing-message" role="status"></p>
+
+        <div class="bottom-bar">
+            <span id="overall-progress" hidden>0</span>
+        </div>
+        </div>
+
+
+        <div class="copyright">
+            Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®),
+            © 2001 by Crossway, a publishing ministry of Good News Publishers. Used by permission. All rights reserved.
+        </div>
+
+        <div id="modal-overlay" hidden></div>
+        <section id="practice-results" class="practice-results" hidden aria-label="Practice review">
+                <div id="review-verse" class="review-verse"></div>
+                <div id="word-replay" class="word-replay" hidden>
+                    <div class="word-replay-heading">
+                        <span id="word-replay-label"></span>
+                        <div class="attempt-selection-controls">
+                            <button id="restart-word-replay" class="attempt-select-btn">replay</button>
+                            <button id="stop-word-replay" class="attempt-select-btn">close</button>
+                        </div>
+                    </div>
+                    <div id="word-replay-text" class="word-replay-text"></div>
+                    <div id="word-replay-status" class="word-replay-status" role="status"></div>
+                </div>
+                <p id="save-status" role="status"></p>
+                <button id="next-chapter" class="next-btn">practice again</button>
+                <button id="replay-passage" class="attempt-select-btn" hidden>replay</button>
+        </section>
+        <section id="practice-history" class="practice-history" hidden>
+            <div class="attempt-history-heading">
+                <h2>previous attempts</h2>
+                <div class="attempt-selection-controls">
+                    <button id="select-last-ten" class="attempt-select-btn">last 10</button>
+                    <button id="select-today" class="attempt-select-btn">today</button>
+                    <button id="select-all-attempts" class="attempt-select-btn">all</button>
+                </div>
+            </div>
+            <div id="passage-summary" hidden></div>
+            <div id="attempt-history"></div>
+        </section>
+    </div>
+
+    <script src="app.js"></script>
+    <script src="practice.js"></script>
+</body>
+</html>

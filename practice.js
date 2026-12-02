@@ -1,0 +1,1147 @@
+const PRACTICE_STATE_KEY = 'bibleTypingPracticeState';
+let practiceDB;
+let passage = null;
+let recording = null;
+let loadSequence = 0;
+let saving = false;
+let recentPassages = [];
+let wordTimings = {};
+let attemptErrors = [];
+let wordTraces = {};
+let reviewResult = null;
+let completedAttempts = [];
+let selectedAttemptIds = new Set();
+let selectionAnchor = null;
+let aggregateWordStats = null;
+let replayAttempt = null;
+let replayAttempts = [];
+let replayFrame = null;
+
+function stopWordReplay() {
+    if (replayFrame !== null) cancelAnimationFrame(replayFrame);
+    replayFrame = null;
+    $('word-replay').hidden = true;
+}
+
+function renderPassageReplay(text, frame) {
+    text.replaceChildren();
+    state.words.forEach((target, index) => {
+        const typed = index < frame.state.wordIndex ? frame.state.typedWords[index] || ''
+            : index === frame.state.wordIndex ? frame.state.inputValue : '';
+        const wordElement = document.createElement('span');
+        wordElement.className = 'passage-replay-word';
+        for (let letterIndex = 0; letterIndex < Math.max(target.length, typed.length); letterIndex++) {
+            const letter = document.createElement('span');
+            const error = frame.state.errors.findLast(error => error.wordIndex === index && error.letterIndex === letterIndex);
+            letter.textContent = typed[letterIndex] || target[letterIndex];
+            letter.style.color = letterIndex >= typed.length ? 'var(--text-secondary)'
+                : error ? ERROR_COLORS[error.errorType]
+                : typed[letterIndex] === target[letterIndex] ? 'var(--text)' : 'var(--error)';
+            if (index === frame.state.wordIndex && letterIndex === typed.length) letter.className = 'replay-caret';
+            wordElement.append(letter);
+        }
+        if (index === frame.state.wordIndex && typed.length >= target.length) {
+            const caret = document.createElement('span');
+            caret.className = 'replay-caret';
+            caret.textContent = '\u200b';
+            wordElement.append(caret);
+        }
+        text.append(wordElement, document.createTextNode(' '));
+    });
+}
+
+function replaySelectedAttempts(wordIndex = null) {
+    if (replayAttempts.length === 1) { replayWord(wordIndex ?? 0, wordIndex === null); return; }
+    stopWordReplay();
+    $('restart-word-replay').onclick = () => replaySelectedAttempts(wordIndex);
+    const container = $('word-replay-text');
+    container.replaceChildren();
+    const lanes = replayAttempts.flatMap(attempt => {
+        const first = attempt.events.findIndex(event => event.type === 'input-before' && event.value?.length);
+        if (first < 0) return [];
+        let events = attempt.events.slice(first);
+        if (wordIndex !== null) {
+            let elapsed = 0;
+            let previous = null;
+            const wordEvents = [];
+            for (const event of events) {
+                if (previous?.state.wordIndex === wordIndex) elapsed += Math.max(0, event.time - previous.time);
+                if (event.state.wordIndex === wordIndex || previous?.state.wordIndex === wordIndex) {
+                    wordEvents.push({ ...event, time: elapsed });
+                }
+                previous = event;
+            }
+            events = wordEvents;
+        }
+        if (!events.length) return [];
+        const row = document.createElement('div');
+        row.className = 'replay-lane';
+        const label = document.createElement('div');
+        label.className = 'replay-lane-label';
+        label.textContent = new Date(attempt.completedAt).toLocaleString();
+        const text = document.createElement('div');
+        const status = document.createElement('div');
+        status.className = 'word-replay-status';
+        row.append(label, text, status);
+        container.append(row);
+        return [{ events, offset: events[0].time, index: 0, rendered: -1, text, status }];
+    });
+    if (!lanes.length) return;
+    $('word-replay').hidden = false;
+    $('word-replay-label').textContent = wordIndex === null
+        ? `replaying ${lanes.length} attempts together · original speed`
+        : `replaying “${state.words[wordIndex]}” · ${lanes.length} attempts · original speed`;
+    $('stop-word-replay').onclick = stopWordReplay;
+    const startedAt = performance.now();
+    function animate(now) {
+        const time = now - startedAt;
+        let finished = true;
+        for (const lane of lanes) {
+            while (lane.index + 1 < lane.events.length && lane.events[lane.index + 1].time - lane.offset <= time) lane.index++;
+            if (lane.rendered !== lane.index) {
+                if (wordIndex === null) renderPassageReplay(lane.text, lane.events[lane.index]);
+                else renderWordReplay(lane.text, lane.events[lane.index], wordIndex);
+                lane.rendered = lane.index;
+            }
+            const done = lane.index === lane.events.length - 1;
+            const duration = lane.events[lane.events.length - 1].time - lane.offset;
+            lane.status.textContent = `${(Math.min(time, duration) / 1000).toFixed(1)}s${done ? ' · finished' : ''}`;
+            if (!done) finished = false;
+        }
+        $('word-replay-status').textContent = finished ? 'all attempts finished' : '';
+        replayFrame = finished ? null : requestAnimationFrame(animate);
+    }
+    replayFrame = requestAnimationFrame(animate);
+}
+
+function renderWordReplay(text, frame, wordIndex) {
+    const word = state.words[wordIndex];
+    const value = frame.state.wordIndex === wordIndex ? frame.state.inputValue : frame.state.typedWords[wordIndex] || '';
+    text.replaceChildren();
+    for (let index = 0; index < Math.max(word.length, value.length); index++) {
+        const letter = document.createElement('span');
+        const error = frame.state.errors.findLast(error => error.wordIndex === wordIndex && error.letterIndex === index);
+        letter.textContent = value[index] || word[index];
+        letter.style.color = index >= value.length ? 'var(--text-secondary)'
+            : error ? ERROR_COLORS[error.errorType] : value[index] === word[index] ? 'var(--text)' : 'var(--error)';
+        if (index === value.length) letter.className = 'replay-caret';
+        text.append(letter);
+    }
+    if (value.length >= word.length) {
+        const caret = document.createElement('span');
+        caret.className = 'replay-caret';
+        caret.textContent = '\u200b';
+        text.append(caret);
+    }
+}
+
+function replayWord(wordIndex, wholePassage = false) {
+    if (!replayAttempt || aggregateWordStats) return;
+    stopWordReplay();
+    $('restart-word-replay').onclick = () => replayWord(wordIndex, wholePassage);
+    const frames = [];
+    let elapsed = 0;
+    let previous = null;
+    let started = false;
+    for (const event of replayAttempt.events) {
+        if (!started) {
+            if (event.type !== 'input-before' || !event.value?.length) continue;
+            started = true;
+        }
+        if (wholePassage || previous?.state.wordIndex === wordIndex) elapsed += previous ? Math.max(0, event.time - previous.time) : 0;
+        if (wholePassage || event.state.wordIndex === wordIndex || previous?.state.wordIndex === wordIndex) {
+            const value = event.state.wordIndex === wordIndex ? event.state.inputValue : event.state.typedWords[wordIndex] || '';
+            frames.push({ time: elapsed, value, errors: event.state.errors, state: event.state,
+                key: event.type === 'keydown' ? event.key : null });
+        }
+        previous = event;
+    }
+    if (!frames.length) return;
+    const offset = frames[0].time;
+    frames.forEach(frame => { frame.time -= offset; });
+    const word = state.words[wordIndex];
+    $('word-replay').hidden = false;
+    $('word-replay-label').textContent = wholePassage ? 'replaying passage · original speed' : `replaying “${word}” · original speed`;
+    $('stop-word-replay').onclick = stopWordReplay;
+    const startedAt = performance.now();
+    let index = 0;
+    let lastKey = '';
+    function animate(now) {
+        const time = now - startedAt;
+        while (index + 1 < frames.length && frames[index + 1].time <= time) {
+            index++;
+            if (frames[index].key) lastKey = frames[index].key;
+        }
+        const frame = frames[index];
+        const text = $('word-replay-text');
+        text.replaceChildren();
+        if (wholePassage) {
+            renderPassageReplay(text, frame);
+        } else {
+        for (let letterIndex = 0; letterIndex < Math.max(word.length, frame.value.length); letterIndex++) {
+            const letter = document.createElement('span');
+            const error = frame.errors.findLast(error => error.wordIndex === wordIndex && error.letterIndex === letterIndex);
+            letter.textContent = frame.value[letterIndex] || word[letterIndex];
+            letter.style.color = letterIndex >= frame.value.length ? 'var(--text-secondary)'
+                : error ? ERROR_COLORS[error.errorType]
+                : frame.value[letterIndex] === word[letterIndex] ? 'var(--text)' : 'var(--error)';
+            if (letterIndex === frame.value.length) letter.className = 'replay-caret';
+            text.append(letter);
+        }
+        if (frame.value.length >= word.length) {
+            const caret = document.createElement('span');
+            caret.className = 'replay-caret';
+            caret.textContent = '\u200b';
+            text.append(caret);
+        }
+        }
+        const done = index === frames.length - 1;
+        const keyLabel = lastKey === 'Backspace' ? '⌫' : lastKey === ' ' ? 'space' : lastKey;
+        $('word-replay-status').textContent = `${(Math.min(time, frames[frames.length - 1].time) / 1000).toFixed(1)}s${keyLabel ? ' · ' + keyLabel : ''}${done ? ' · finished' : ''}`;
+        replayFrame = done ? null : requestAnimationFrame(animate);
+    }
+    replayFrame = requestAnimationFrame(animate);
+}
+const originalUpdateStats = updateStats;
+updateStats = function () {
+    const result = reviewResult || passageMetrics();
+    $('timer').textContent = Math.floor(result.time / 1000);
+    if (!reviewResult) return originalUpdateStats();
+    els.wpm.textContent = reviewResult.wpm;
+    els.cleanWpm.textContent = reviewResult.cleanWpm;
+    els.accuracy.textContent = reviewResult.accuracy;
+    els.statsBar.classList.add('visible');
+};
+const originalApplyStatsVisibility = applyStatsVisibility;
+applyStatsVisibility = function () {
+    originalApplyStatsVisibility();
+    els.statsBar.hidden = !['wpm', 'cleanWpm', 'accuracy', 'timer'].some(key => state.statVisibility[key]);
+};
+const ERROR_COLORS = {
+    'wrong-shift': '#e5a00d', 'wrong-case': '#e55de5', 'too-early': '#5de5e5',
+    'too-late': '#a0a0ff', duplicate: '#5de58d', adjacent: '#ffb366', other: 'var(--error)'
+};
+function analyzeRecording(attempt, endTime = null) {
+    const words = attempt.passage.verses.flatMap(verse => verse.text.trim().split(/\s+/));
+    const events = attempt.events || [];
+    const timings = {};
+    const traces = {};
+    const addTrace = (index, entry) => {
+        traces[index] ||= [];
+        traces[index].push(entry);
+    };
+    const errors = new Map();
+    const correctionDurations = new Map();
+    let correctionTime = 0;
+    let start = null;
+    let previous = null;
+    let inputBefore = null;
+    let keyBefore = null;
+    let total = 0;
+    let correct = 0;
+    for (const event of events) {
+        if (start === null && event.type === 'input-before' && event.value?.length) start = event.time;
+        if (start !== null && previous) {
+            const elapsed = Math.max(0, event.time - Math.max(start, previous.time));
+            const index = previous.state.wordIndex;
+            if (index < words.length) timings[index] = (timings[index] || 0) + elapsed;
+            const pending = previous.state.errors.filter(error => error.correctionState === 'pending');
+            const active = pending[pending.length - 1];
+            if (active) correctionDurations.set(active.id, (correctionDurations.get(active.id) || 0) + elapsed);
+        }
+        const currentErrors = event.state.errors || [];
+        for (const error of currentErrors) {
+            if (!errors.has(error.id)) errors.set(error.id, { ...error, time: event.time });
+        }
+        if (previous && event.type === 'input-after') {
+            const remaining = new Set(currentErrors.map(error => error.id));
+            for (const error of previous.state.errors) {
+                if (!remaining.has(error.id)) correctionTime += correctionDurations.get(error.id) || 0;
+            }
+        }
+        if (event.type === 'input-before') inputBefore = event;
+        if (event.type === 'input-after' && inputBefore) {
+            const before = inputBefore.state.inputValue;
+            const after = event.state.inputValue;
+            let prefix = 0;
+            while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
+            let suffix = 0;
+            while (suffix < before.length - prefix && suffix < after.length - prefix && before[before.length - suffix - 1] === after[after.length - suffix - 1]) suffix++;
+            for (let index = prefix; index < after.length - suffix; index++) {
+                total++;
+                const wrongShift = currentErrors.some(error => error.wordIndex === event.state.wordIndex && error.letterIndex === index && error.errorType === 'wrong-shift' && !inputBefore.state.errors.some(old => old.id === error.id));
+                const error = currentErrors.findLast(error => error.wordIndex === event.state.wordIndex && error.letterIndex === index && !inputBefore.state.errors.some(old => old.id === error.id));
+                addTrace(event.state.wordIndex, {
+                    char: after[index], errorType: error?.errorType || (after[index] !== words[event.state.wordIndex]?.[index] ? 'other' : null)
+                });
+                if (after[index] === words[event.state.wordIndex]?.[index] && !wrongShift) correct++;
+            }
+            inputBefore = null;
+        }
+        if (event.type === 'keydown') {
+            keyBefore = event;
+            if (event.key === 'Backspace') {
+                const index = !event.state.inputValue && event.state.wordIndex > 0 ? event.state.wordIndex - 1 : event.state.wordIndex;
+                addTrace(index, { char: '⌫', backspace: true, description: event.ctrlKey || event.metaKey ? 'Delete word' : 'Backspace' });
+            }
+        }
+        if ((event.type === 'keydown-after' || event.type === 'complete') && keyBefore) {
+            if (keyBefore.key === ' ' && event.state.wordIndex > keyBefore.state.wordIndex) { total++; correct++; }
+            keyBefore = null;
+        }
+        previous = event;
+    }
+    const last = events[events.length - 1];
+    const end = endTime ?? last?.time ?? 0;
+    if (start !== null && last && end > last.time && last.state.wordIndex < words.length) {
+        const index = last.state.wordIndex;
+        timings[index] = (timings[index] || 0) + end - last.time;
+    }
+    const time = start === null ? 0 : Math.max(0, end - start);
+    const finalState = last?.state || { wordIndex: 0, inputValue: '', typedWords: [] };
+    const chars = finalState.wordIndex >= words.length ? words.join(' ').length
+        : words.slice(0, finalState.wordIndex).reduce((sum, word) => sum + word.length + 1, 0) + finalState.inputValue.length;
+    const cleanTime = Math.max(0, time - correctionTime);
+    return {
+        result: {
+            wpm: time > 0 ? Math.round(chars * 12000 / time) : 0,
+            cleanWpm: cleanTime > 0 ? Math.round(chars * 12000 / cleanTime) : 0,
+            accuracy: total ? Math.round(correct / total * 100) : 100, time
+        }, wordTimings: timings, errors: [...errors.values()], wordTraces: traces, finalState
+    };
+}
+
+function renderReview() {
+    stopWordReplay();
+    $('replay-passage').hidden = !replayAttempts.length;
+    $('replay-passage').onclick = () => {
+        document.querySelectorAll('.review-word').forEach(word => word.classList.add('replay-tooltip-hidden'));
+        replaySelectedAttempts();
+        $('word-replay').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    const speeds = state.words.map((word, index) => {
+        const time = wordTimings[index] || 0;
+        return aggregateWordStats?.[index]?.average ?? (time > 0 ? word.length * 12000 / time : 0);
+    });
+    const slowest = Math.min(...speeds);
+    const fastest = Math.max(...speeds);
+    const verse = $('review-verse');
+    verse.replaceChildren();
+    state.words.forEach((word, wordIndex) => {
+        const element = document.createElement('span');
+        element.className = 'review-word';
+        const ratio = fastest === slowest ? 0.5 : (speeds[wordIndex] - slowest) / (fastest - slowest);
+        element.style.color = `hsl(${ratio * 120} 65% 58%)`;
+        const wordErrors = attemptErrors.filter(error => error.wordIndex === wordIndex);
+        const averageSpeed = speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length;
+        const difference = averageSpeed > 0 ? Math.round((speeds[wordIndex] / averageSpeed - 1) * 100) : 0;
+        element.tabIndex = 0;
+        if (replayAttempts.length) {
+            element.classList.add('replayable-word');
+            element.setAttribute('role', 'button');
+            element.setAttribute('aria-label', `Replay ${word}`);
+            const startReplay = () => {
+                element.classList.add('replay-tooltip-hidden');
+                replaySelectedAttempts(wordIndex);
+                $('word-replay').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            };
+            element.onclick = startReplay;
+            element.onmouseleave = () => element.classList.remove('replay-tooltip-hidden');
+            element.onblur = () => element.classList.remove('replay-tooltip-hidden');
+            element.onkeydown = event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    startReplay();
+                }
+            };
+        }
+        const tooltip = document.createElement('span');
+        tooltip.className = 'word-tooltip';
+        tooltip.id = `word-tooltip-${wordIndex}`;
+        tooltip.setAttribute('role', 'tooltip');
+        element.setAttribute('aria-describedby', tooltip.id);
+        const details = [
+            ['speed', `${Math.round(speeds[wordIndex])} WPM`],
+            ['time', `${((wordTimings[wordIndex] || 0) / 1000).toFixed(2)}s`],
+            ['length', `${word.length} characters`],
+            ['vs. passage avg', difference === 0 ? 'on average' : `${Math.abs(difference)}% ${difference > 0 ? 'faster' : 'slower'}`],
+            ['errors', String(wordErrors.length)]
+        ];
+        const byType = {};
+        if (aggregateWordStats) {
+            const stats = aggregateWordStats[wordIndex];
+            details.push(['sample', `${selectedAttemptIds.size} attempts`]);
+            details.push(['fastest / slowest', `${Math.round(stats.fastest)} / ${Math.round(stats.slowest)} WPM`]);
+            details.push(['attempts with errors', `${new Set(wordErrors.map(error => error.attemptId)).size} / ${selectedAttemptIds.size}`]);
+        }
+        for (const error of wordErrors) byType[error.errorType] = (byType[error.errorType] || 0) + 1;
+        for (const [type, count] of Object.entries(byType)) details.push([type.replaceAll('-', ' '), String(count)]);
+        for (const [label, value] of details) {
+            const row = document.createElement('span');
+            row.className = 'word-tooltip-row';
+            const name = document.createElement('span');
+            name.textContent = label;
+            const content = document.createElement('strong');
+            content.textContent = value;
+            row.append(name, content);
+            tooltip.append(row);
+        }
+        if (wordErrors.length) {
+            const trace = document.createElement('span');
+            trace.className = 'word-tooltip-trace';
+            const label = document.createElement('span');
+            label.className = 'word-tooltip-trace-label';
+            label.textContent = 'keystrokes';
+            trace.append(label);
+            for (const entry of wordTraces[wordIndex] || []) {
+                const character = document.createElement('span');
+                character.textContent = entry.char;
+                if (entry.errorType) {
+                    character.className = 'trace-error';
+                    character.style.color = ERROR_COLORS[entry.errorType];
+                    character.title = entry.errorType.replaceAll('-', ' ');
+                } else if (entry.backspace) {
+                    character.className = 'trace-backspace';
+                    character.title = entry.description;
+                }
+                trace.append(character);
+            }
+            tooltip.append(trace);
+        }
+        const verseNumber = state.wordToVerse[wordIndex];
+        if (state.verseStartIndices[verseNumber] === wordIndex) {
+            const number = document.createElement('sup');
+            number.className = 'verse-num';
+            number.textContent = verseNumber;
+            element.append(number);
+        }
+        const extras = attemptErrors.filter(error => error.wordIndex === wordIndex && error.letterIndex >= word.length);
+        const length = Math.max(word.length, ...extras.map(error => error.letterIndex + 1));
+        for (let letterIndex = 0; letterIndex < length; letterIndex++) {
+            const letter = document.createElement('span');
+            letter.className = 'review-letter';
+            letter.textContent = word[letterIndex] || '·';
+            const errors = attemptErrors.filter(error => error.wordIndex === wordIndex && error.letterIndex === letterIndex);
+            if (errors.length) {
+                letter.title = errors.map(error => `${error.errorType}: typed ${error.typedChar}, expected ${error.expectedChar || '(end of word)'}`).join('\n');
+                const underlineTypes = [...new Set(errors.map(error => error.errorType))];
+                underlineTypes.forEach((errorType, index) => {
+                    const line = document.createElement('span');
+                    line.className = 'review-error-line';
+                    line.style.backgroundColor = ERROR_COLORS[errorType];
+                    line.style.top = `calc(100% + ${3 + index * 4}px)`;
+                    letter.append(line);
+                });
+                letter.style.marginBottom = `${underlineTypes.length * 4}px`;
+            }
+            element.append(letter);
+        }
+        element.append(tooltip);
+        verse.append(element, document.createTextNode(' '));
+    });
+    els.typingArea.hidden = true;
+    $('practice-results').hidden = false;
+    $('practice-history').hidden = false;
+    els.hiddenInput.blur();
+}
+
+function databaseRequest(storeName, mode, action) {
+    return new Promise((resolve, reject) => {
+        const transaction = practiceDB.transaction(storeName, mode);
+        const request = action(transaction.objectStore(storeName));
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error || new Error('Storage transaction aborted'));
+    });
+}
+
+saveState = function () {
+    localStorage.setItem(PRACTICE_STATE_KEY, JSON.stringify({
+        theme: state.theme, statVisibility: state.statVisibility,
+        progressDisplayMode: state.progressDisplayMode, passage
+    }));
+};
+saveVerseProgress = function () {};
+recordPractice = function () {};
+recordVerseComplete = function (data, verse) {
+    if (recording) recording.verses.push({ verse, ...data });
+};
+
+function snapshot() {
+    return {
+        wordIndex: state.currentWordIndex, inputValue: state.inputValue,
+        typedWords: [...state.typedWords], errors: structuredClone(state.errorPositions),
+        totalKeystrokes: state.totalKeystrokes, correctKeystrokes: state.correctKeystrokes,
+        shiftHeld: state.shiftHeld || null, isComplete: state.isComplete
+    };
+}
+
+function capture(type, event = null) {
+    if (!passage || state.words.length === 0 || state.isComplete) return;
+    if (!recording) {
+        recording = {
+            id: crypto.randomUUID(), schemaVersion: 2, passage: structuredClone(passage),
+            startedAt: Date.now(), origin: performance.now(), events: [], verses: [],
+            environment: { userAgent: navigator.userAgent, timeOrigin: performance.timeOrigin }
+        };
+    }
+    recording.events.push({
+        sequence: recording.events.length, time: performance.now() - recording.origin, type,
+        ...(event ? {
+            key: event.key, code: event.code, location: event.location, repeat: event.repeat,
+            shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey,
+            metaKey: event.metaKey, inputType: event.inputType, data: event.data,
+            isComposing: event.isComposing, value: els.hiddenInput.value,
+            selectionStart: els.hiddenInput.selectionStart, selectionEnd: els.hiddenInput.selectionEnd
+        } : {}), state: snapshot()
+    });
+}
+
+// A passage is one continuous attempt, including pauses and corrections.
+resetIdleTimer = function () { clearIdleTimer(); };
+
+function passageMetrics() {
+    return recording ? analyzeRecording(recording, performance.now() - recording.origin).result
+        : { wpm: 0, cleanWpm: 0, accuracy: 100, time: 0 };
+}
+calculateWPMMetrics = passageMetrics;
+calculateAccuracy = function () { return passageMetrics().accuracy; };
+
+handleKeyDown = function (event) {
+    if (event.code === 'ShiftLeft') state.shiftHeld = 'left';
+    else if (event.code === 'ShiftRight') state.shiftHeld = 'right';
+    else if (!event.shiftKey) state.shiftHeld = null;
+    if (state.isComplete) return;
+    if (event.key === 'Backspace' && !state.inputValue && state.currentWordIndex > 0) {
+        event.preventDefault();
+        state.currentWordIndex--;
+        state.inputValue = state.typedWords[state.currentWordIndex] || '';
+        els.hiddenInput.value = state.inputValue;
+        renderWords();
+        updateProgress();
+        updateStats();
+    }
+    if (event.key !== ' ') return;
+    event.preventDefault();
+    if (!state.inputValue) return;
+    const isLastWord = state.currentWordIndex === state.words.length - 1;
+    if (isLastWord) {
+        const incorrectWords = state.words.flatMap((word, index) => {
+            const typed = index === state.currentWordIndex ? state.inputValue : state.typedWords[index];
+            const pendingError = state.errorPositions.some(error => error.wordIndex === index && error.correctionState === 'pending');
+            return typed === word && !pendingError ? [] : [index];
+        });
+        if (incorrectWords.length) {
+            capture('completion-blocked', event);
+            $('typing-message').textContent = `Fix ${incorrectWords.length} incorrect word${incorrectWords.length === 1 ? '' : 's'} before finishing. Use backspace to go back.`;
+            return;
+        }
+    }
+    $('typing-message').textContent = '';
+    const now = Date.now();
+    state.totalKeystrokes++;
+    state.correctKeystrokes++;
+    state.verseKeystrokes++;
+    state.verseCorrectKeystrokes++;
+    if (state.lastKeyTime) {
+        const elapsed = now - state.lastKeyTime;
+        state.charTiming[' '] ||= { totalTime: 0, count: 0 };
+        state.charTiming[' '].totalTime += elapsed;
+        state.charTiming[' '].count++;
+        if (state.lastChar) {
+            const transition = state.lastChar + ' ';
+            state.transitions[transition] ||= { totalTime: 0, count: 0 };
+            state.transitions[transition].totalTime += elapsed;
+            state.transitions[transition].count++;
+        }
+    }
+    state.lastKeyTime = now;
+    state.lastChar = ' ';
+    state.typedWords[state.currentWordIndex] = state.inputValue;
+    state.currentWordIndex++;
+    state.inputValue = '';
+    els.hiddenInput.value = '';
+    renderWords();
+    updateProgress();
+    updateStats();
+    if (state.currentWordIndex >= state.words.length) completeChapter();
+};
+
+function metrics(verses) {
+    const sum = key => verses.reduce((total, verse) => total + (verse[key] || 0), 0);
+    const time = sum('time');
+    const cleanTime = time - sum('correctionTime');
+    return {
+        wpm: time > 0 ? Math.round(sum('chars') * 12000 / time) : 0,
+        cleanWpm: cleanTime > 0 ? Math.round(sum('chars') * 12000 / cleanTime) : 0,
+        accuracy: sum('keystrokes') ? Math.round(sum('correctKeystrokes') / sum('keystrokes') * 100) : 100,
+        time
+    };
+}
+
+completeChapter = async function () {
+    capture('complete');
+    const analysis = analyzeRecording(recording);
+    replayAttempt = recording;
+    replayAttempts = [recording];
+    const { result } = analysis;
+    wordTimings = analysis.wordTimings;
+    attemptErrors = analysis.errors;
+    wordTraces = analysis.wordTraces;
+    for (const verse of Object.keys(state.verseStartIndices)) {
+        finalizeVerseCorrections(Number(verse), Date.now());
+    }
+    state.isComplete = true;
+    state.verseStartTime = null;
+    clearIdleTimer();
+    reviewResult = result;
+    updateStats();
+    renderReview();
+    updateProgress();
+    saving = true;
+    els.nextChapter.disabled = true;
+    $('save-status').textContent = 'saving attempt…';
+    const attempt = {
+        ...recording, origin: undefined, completedAt: Date.now(), status: 'completed',
+        duration: performance.now() - recording.origin, result,
+        finalState: analysis.finalState
+    };
+    try {
+        await databaseRequest('attempts', 'readwrite', store => store.put(attempt));
+        recording = null;
+        $('save-status').textContent = '';
+        selectedAttemptIds = new Set([attempt.id]);
+        selectionAnchor = attempt.id;
+        await renderHistory();
+        setAttemptLink(attempt);
+    } catch (error) {
+        $('save-status').textContent = 'Could not save this attempt.';
+        console.error(error);
+    } finally {
+        saving = false;
+        els.nextChapter.disabled = false;
+    }
+};
+
+async function preserveAbandoned() {
+    if (!recording) return;
+    capture('abandoned');
+    await databaseRequest('attempts', 'readwrite', store => store.put({
+        ...recording, origin: undefined, status: 'abandoned', completedAt: Date.now(),
+        duration: performance.now() - recording.origin, finalState: snapshot()
+    }));
+    recording = null;
+}
+
+const originalFetchChapter = fetchChapter;
+fetchChapter = async function () {
+    if (!passage) return;
+    const sequence = ++loadSequence;
+    await preserveAbandoned();
+    clearIdleTimer();
+    wordTimings = {};
+    reviewResult = null;
+    aggregateWordStats = null;
+    replayAttempt = null;
+    replayAttempts = [];
+    stopWordReplay();
+    selectedAttemptIds.clear();
+    selectionAnchor = null;
+    attemptErrors = [];
+    wordTraces = {};
+    $('practice-results').hidden = true;
+    $('practice-history').hidden = true;
+    $('typing-message').textContent = '';
+    els.typingArea.hidden = false;
+    state.words = [];
+    els.words.textContent = 'loading…';
+    const selected = passage;
+    try {
+        chapterCache[getCacheKey(selected.bookIndex, selected.chapter)] = selected.verses;
+        // The original loader supplies all of the typing engine's transient resets.
+        state.chapterProgress = {};
+        state.currentBookIndex = selected.bookIndex;
+        state.currentChapter = selected.chapter;
+        await originalFetchChapter();
+        if (sequence !== loadSequence) return;
+        state.shiftHeld = null;
+        els.modalOverlay.hidden = true;
+        els.statsBar.classList.remove('visible');
+        updateLocation();
+        updateStats();
+        await renderHistory();
+    } catch (error) {
+        $('practice-message').textContent = 'Could not load this passage. Try again.';
+        console.error(error);
+    }
+};
+nextChapter = function () {
+    if (!saving) fetchChapter();
+};
+
+updateLocation = function () {
+    if (!passage) return;
+    els.currentLocation.textContent = passage.label;
+    els.openBible.href = `https://www.biblegateway.com/passage/?search=${encodeURIComponent(passage.label)}&version=ESV`;
+};
+
+async function renderHistory() {
+    const attempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
+    const completed = attempts.filter(attempt => attempt.status === 'completed')
+        .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
+    completedAttempts = completed;
+    const statsLink = document.querySelector('.header-controls a[href="#practice-history"]');
+    statsLink.setAttribute('aria-label', 'View latest attempt');
+    statsLink.title = completed.some(attempt => attempt.passage.id === passage?.id) ? 'View latest attempt' : 'No completed attempts yet';
+    renderRecent(completed);
+    els.overallProgress.textContent = completed.length;
+    const history = completed.filter(attempt => attempt.passage.id === passage?.id).sort((a, b) => b.completedAt - a.completedAt);
+    $('select-last-ten').disabled = !history.length;
+    $('select-all-attempts').disabled = !history.length;
+    const today = new Date().toDateString();
+    const todayAttempts = history.filter(attempt => new Date(attempt.completedAt).toDateString() === today);
+    $('select-today').disabled = !todayAttempts.length;
+    $('select-today').onclick = () => openAttempt(todayAttempts[0], todayAttempts);
+    for (const [id, group] of [['select-last-ten', history.slice(0, 10)], ['select-today', todayAttempts], ['select-all-attempts', history]]) {
+        const active = group.length > 0 && selectedAttemptIds.size === group.length
+            && group.every(attempt => selectedAttemptIds.has(attempt.id));
+        $(id).classList.toggle('is-active', active);
+        $(id).setAttribute('aria-pressed', String(active));
+    }
+    $('select-last-ten').onclick = () => openAttempt(history[0], history.slice(0, 10));
+    $('select-all-attempts').onclick = () => openAttempt(history[0], history);
+    const average = key => Math.round(history.reduce((sum, attempt) => sum + attempt.result[key], 0) / history.length);
+    $('passage-summary').textContent = history.length
+        ? `${history.length} attempts · best ${Math.max(...history.map(attempt => attempt.result.wpm))} wpm · average ${average('wpm')} wpm · ${average('accuracy')}% accuracy`
+        : 'No completed attempts for this passage yet.';
+    const container = $('attempt-history');
+    container.replaceChildren();
+    if (!history.length) return;
+    const table = document.createElement('table');
+    table.innerHTML = '<thead><tr><th>attempt</th><th>wpm</th><th>cwpm</th><th>accuracy</th><th>time</th></tr></thead>';
+    const body = document.createElement('tbody');
+    for (const attempt of history) {
+        const row = document.createElement('tr');
+        row.className = 'attempt-row';
+        row.classList.toggle('is-selected', selectedAttemptIds.has(attempt.id));
+        row.setAttribute('aria-selected', String(selectedAttemptIds.has(attempt.id)));
+        row.tabIndex = 0;
+        row.setAttribute('aria-label', `View attempt from ${new Date(attempt.completedAt).toLocaleString()}`);
+        const select = event => {
+            const ids = new Set(selectedAttemptIds);
+            if (event.shiftKey && selectionAnchor && history.some(item => item.id === selectionAnchor)) {
+                const start = history.findIndex(item => item.id === selectionAnchor);
+                const end = history.findIndex(item => item.id === attempt.id);
+                if (!event.ctrlKey && !event.metaKey) ids.clear();
+                history.slice(Math.min(start, end), Math.max(start, end) + 1).forEach(item => ids.add(item.id));
+            } else if (event.ctrlKey || event.metaKey) {
+                if (ids.has(attempt.id)) ids.delete(attempt.id);
+                else ids.add(attempt.id);
+                selectionAnchor = attempt.id;
+            } else {
+                ids.clear();
+                ids.add(attempt.id);
+                selectionAnchor = attempt.id;
+            }
+            const selected = history.filter(item => ids.has(item.id));
+            if (selected.length) openAttempt(selected[0], selected).catch(console.error);
+        };
+        row.onclick = select;
+        row.onmousedown = event => { if (event.shiftKey) event.preventDefault(); };
+        row.onkeydown = event => {
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(event); }
+        };
+        for (const value of [new Date(attempt.completedAt).toLocaleString(), attempt.result.wpm, attempt.result.cleanWpm, `${attempt.result.accuracy}%`, `${(attempt.result.time / 1000).toFixed(1)}s`]) {
+            const cell = document.createElement('td');
+            cell.textContent = value;
+            row.append(cell);
+        }
+        body.append(row);
+    }
+    table.append(body);
+    container.append(table);
+}
+
+async function renderRecent(completed) {
+    if (!completed) {
+        completed = (await databaseRequest('attempts', 'readonly', store => store.getAll()))
+            .filter(attempt => attempt.status === 'completed')
+            .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
+    }
+    const container = $('recent-passages');
+    container.replaceChildren();
+    if (!recentPassages.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty-passages';
+        empty.textContent = 'Create a passage to start practicing.';
+        container.append(empty);
+        return;
+    }
+    const sorted = [...recentPassages].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || b.lastUsedAt - a.lastUsedAt);
+    for (const recent of sorted) {
+        const attempts = completed.filter(attempt => attempt.passage.id === recent.id)
+            .sort((a, b) => b.completedAt - a.completedAt).slice(0, 10);
+        const average = key => attempts.length
+            ? Math.round(attempts.reduce((sum, attempt) => sum + attempt.result[key], 0) / attempts.length)
+            : null;
+        const card = document.createElement('article');
+        card.className = 'passage-card';
+        const open = document.createElement('a');
+        open.className = 'passage-card-open';
+        open.href = `#typing/${recent.id}`;
+        open.setAttribute('aria-label', `Practice ${recent.label}`);
+        const heading = document.createElement('h2');
+        heading.textContent = recent.label;
+        const preview = document.createElement('p');
+        preview.className = 'passage-preview';
+        preview.textContent = recent.verses.map(verse => verse.text).join(' ');
+        const stats = document.createElement('div');
+        stats.className = 'passage-card-stats';
+        for (const [key, label, suffix] of [['wpm', 'avg wpm', ''], ['cleanWpm', 'avg cwpm', ''], ['accuracy', 'avg accuracy', '%']]) {
+            const stat = document.createElement('div');
+            const value = document.createElement('strong');
+            value.textContent = attempts.length ? `${average(key)}${suffix}` : '—';
+            const caption = document.createElement('span');
+            caption.textContent = label;
+            stat.append(value, caption);
+            stats.append(stat);
+        }
+        const count = document.createElement('p');
+        count.className = 'passage-card-count';
+        count.textContent = attempts.length ? `last ${attempts.length} completed attempt${attempts.length === 1 ? '' : 's'} · practice →` : 'no attempts yet · practice →';
+        open.append(heading, preview, stats, count);
+        open.onclick = event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            selectPassage(recent);
+        };
+        const star = document.createElement('button');
+        star.className = 'favorite-button' + (recent.favorite ? ' is-favorite' : '');
+        star.textContent = recent.favorite ? '★' : '☆';
+        star.setAttribute('aria-label', `${recent.favorite ? 'Unfavorite' : 'Favorite'} ${recent.label}`);
+        star.setAttribute('aria-pressed', String(Boolean(recent.favorite)));
+        star.onclick = async () => {
+            star.disabled = true;
+            try {
+                const updated = { ...recent, favorite: !recent.favorite };
+                await databaseRequest('passages', 'readwrite', store => store.put(updated));
+                recentPassages = recentPassages.map(item => item.id === recent.id ? updated : item);
+                renderRecent(completed);
+            } catch (error) {
+                $('practice-message').textContent = 'Could not save this favorite. Try again.';
+                star.disabled = false;
+                console.error(error);
+            }
+        };
+        card.append(open, star);
+        container.append(card);
+    }
+}
+
+async function selectPassage(selected) {
+    if (saving) return;
+    try {
+        await preserveAbandoned();
+        passage = selected;
+        $('book-select').value = selected.bookIndex;
+        $('chapter-select').value = selected.chapter;
+        $('chapter-select').max = BIBLE_BOOKS[selected.bookIndex].chapters;
+        $('verse-select').value = selected.start;
+        $('end-verse-select').value = selected.end === selected.start ? '' : selected.end;
+        const existing = recentPassages.find(item => item.id === selected.id);
+        await databaseRequest('passages', 'readwrite', store => store.put({ ...selected, favorite: existing?.favorite || false, lastUsedAt: Date.now() }));
+        recentPassages = (await databaseRequest('passages', 'readonly', store => store.getAll())).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+        saveState();
+        renderRecent();
+        $('create-passage-dialog').close();
+        showPage(true);
+        await fetchChapter();
+    } catch (error) {
+        $('practice-message').textContent = 'Could not save practice data. Your current attempt has not been discarded.';
+        console.error(error);
+    }
+}
+
+async function startPractice() {
+    const request = indexedDB.open('bibleTypingPractice', 1);
+    request.onupgradeneeded = () => {
+        request.result.createObjectStore('attempts', { keyPath: 'id' });
+        request.result.createObjectStore('passages', { keyPath: 'id' });
+    };
+    practiceDB = await new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    const saved = JSON.parse(localStorage.getItem(PRACTICE_STATE_KEY) || '{}');
+    state.theme = saved.theme || 'dark';
+    state.statVisibility.timer = false;
+    Object.assign(state.statVisibility, saved.statVisibility);
+    state.progressDisplayMode = saved.progressDisplayMode || 'verses';
+    applyTheme();
+    applyStatsVisibility();
+    BIBLE_BOOKS.forEach((book, index) => $('book-select').add(new Option(book.name, index)));
+    $('book-select').onchange = () => {
+        $('chapter-select').max = BIBLE_BOOKS[Number($('book-select').value)].chapters;
+        $('chapter-select').value = 1;
+        $('verse-select').value = 1;
+        $('end-verse-select').value = '';
+    };
+    $('passage-form').onsubmit = async event => {
+        event.preventDefault();
+        if (saving) return;
+        const bookIndex = Number($('book-select').value);
+        const chapter = Number($('chapter-select').value);
+        const start = Number($('verse-select').value);
+        const end = Number($('end-verse-select').value || start);
+        const button = event.submitter;
+        button.disabled = true;
+        $('practice-message').textContent = 'loading passage…';
+        try {
+            const verses = await fetchESV(BIBLE_BOOKS[bookIndex].name, chapter);
+            const selected = verses.filter(verse => verse.number >= start && verse.number <= end);
+            if (end < start || selected.length !== end - start + 1) throw new Error('Choose a valid verse or verse range in this chapter.');
+            await selectPassage({
+                id: `${bookIndex}-${chapter}-${start}-${end}`, bookIndex, chapter, start, end,
+                label: `${BIBLE_BOOKS[bookIndex].name} ${chapter}:${start}${end === start ? '' : '-' + end}`,
+                translation: 'ESV', verses: selected
+            });
+            $('practice-message').textContent = '';
+        } catch (error) {
+            $('practice-message').textContent = error.message === 'Failed to fetch' ? 'Could not reach ESV. Try again.' : error.message;
+        } finally { button.disabled = false; }
+    };
+    $('create-passage').onclick = () => {
+        $('practice-message').textContent = '';
+        $('create-passage-dialog').showModal();
+        $('book-select').focus();
+    };
+    $('restart-practice').onclick = () => {
+        $('create-passage-dialog').close();
+        $('practice-message').textContent = '';
+    };
+    $('create-passage-dialog').addEventListener('click', event => {
+        if (event.target !== $('create-passage-dialog')) return;
+        const bounds = event.target.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) event.target.close();
+    });
+    $('home-link').onclick = async event => {
+        event.preventDefault();
+        if (saving) return;
+        try {
+            await preserveAbandoned();
+            state.isComplete = true;
+            els.modalOverlay.hidden = true;
+            showPage(false);
+            await renderHistory();
+        } catch (error) {
+            $('save-status').textContent = 'Could not save this attempt. Please try again.';
+            console.error(error);
+        }
+    };
+    els.nextChapter.onclick = nextChapter;
+    document.querySelector('.header-controls a[href="#practice-history"]').onclick = event => {
+        event.preventDefault();
+        const latest = completedAttempts.filter(attempt => attempt.passage.id === passage?.id)
+            .sort((a, b) => b.completedAt - a.completedAt)[0];
+        if (latest) openAttempt(latest).catch(console.error);
+    };
+    els.hiddenInput.addEventListener('keydown', event => {
+        if (!state.words.length) { event.preventDefault(); return; }
+        capture('keydown', event);
+        handleKeyDown(event);
+        capture('keydown-after', event);
+    });
+    els.hiddenInput.addEventListener('input', event => {
+        if (!state.words.length) { els.hiddenInput.value = ''; return; }
+        capture('input-before', event);
+        handleInput(event);
+        capture('input-after', event);
+    });
+    for (const type of ['keyup', 'beforeinput', 'compositionstart', 'compositionupdate', 'compositionend', 'focus', 'blur']) {
+        els.hiddenInput.addEventListener(type, event => capture(type, event));
+    }
+    els.hiddenInput.addEventListener('paste', event => event.preventDefault());
+    els.hiddenInput.addEventListener('drop', event => event.preventDefault());
+    els.typingArea.onclick = focus;
+    els.themeToggle.onclick = toggleTheme;
+    els.statsToggle.onclick = event => {
+        event.stopPropagation();
+        setStatsMenuOpen(els.statsMenu.hidden);
+    };
+    els.statsMenu.onclick = event => event.stopPropagation();
+    els.statsMenu.onchange = event => {
+        state.statVisibility[event.target.dataset.statVisibility] = event.target.checked;
+        applyStatsVisibility();
+        saveState();
+    };
+    els.progressToggle.onclick = toggleProgressDisplay;
+    els.progressToggle.onkeydown = event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleProgressDisplay(); }
+    };
+    els.copyContext.onclick = toggleCopyMenu;
+    els.copyMenu.onclick = handleCopyMenuClick;
+    document.addEventListener('click', () => { setStatsMenuOpen(false); setCopyMenuOpen(false); });
+    document.addEventListener('keydown', event => {
+        if (event.key.toLowerCase() === 'r' && !event.repeat && !$('practice-results').hidden
+            && !event.ctrlKey && !event.metaKey && !event.altKey
+            && !event.target.closest('input, select, textarea, [contenteditable="true"]')) {
+            event.preventDefault();
+            if (!$('word-replay').hidden) $('restart-word-replay').click();
+            else $('replay-passage').click();
+            return;
+        }
+        if (event.key === 'Enter' && !event.repeat && !$('practice-results').hidden && !saving
+            && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+            && !event.target.closest('button, a, input, select, textarea, [contenteditable="true"]')) {
+            event.preventDefault();
+            nextChapter();
+            return;
+        }
+        if (event.code === 'ShiftLeft') state.shiftHeld = 'left';
+        if (event.code === 'ShiftRight') state.shiftHeld = 'right';
+        if (event.key === 'Escape') { setStatsMenuOpen(false); setCopyMenuOpen(false); }
+        if (!$('typing-page').hidden && !event.target.closest('button, a, input, select, label') && !event.ctrlKey && !event.metaKey && !event.altKey && els.modalOverlay.hidden) focus();
+    });
+    document.addEventListener('keyup', event => {
+        if (event.key === 'Shift') state.shiftHeld = null;
+    });
+    window.addEventListener('blur', () => { capture('window-blur'); state.shiftHeld = null; });
+    recentPassages = (await databaseRequest('passages', 'readonly', store => store.getAll())).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    renderRecent();
+    passage = saved.passage || null;
+    if (passage) {
+        $('book-select').value = passage.bookIndex;
+        $('chapter-select').max = BIBLE_BOOKS[passage.bookIndex].chapters;
+        $('chapter-select').value = passage.chapter;
+        $('verse-select').value = passage.start;
+        $('end-verse-select').value = passage.end === passage.start ? '' : passage.end;
+    }
+    await restorePageFromLink();
+    window.addEventListener('popstate', () => {
+        restorePageFromLink().catch(console.error);
+    });
+    await renderHistory();
+    setInterval(() => {
+        if (state.verseStartTime && !state.isComplete) updateStats();
+    }, 100);
+}
+
+function showPage(typing, updateLink = true) {
+    stopWordReplay();
+    if (!typing) $('practice-results').hidden = true;
+    document.querySelector('.header-controls a[href="#practice-history"]').hidden = !typing;
+    document.querySelector('.stats-visibility-control').hidden = !typing;
+    els.openBible.hidden = !typing;
+    els.copyContext.hidden = !typing;
+    if (!typing) {
+        setStatsMenuOpen(false);
+        setCopyMenuOpen(false);
+    }
+    document.querySelector('.header-controls .separator').hidden = !typing;
+    $('home-page').hidden = typing;
+    $('typing-page').hidden = !typing;
+    $('practice-history').hidden = true;
+    const url = typing ? `#typing/${passage.id}` : location.pathname;
+    if (updateLink && (typing ? location.hash !== url : Boolean(location.hash))) {
+        history.pushState(null, '', url);
+    }
+    document.title = typing ? `${passage.label} · Bible Type Practice` : 'Bible Type Practice';
+    if (!typing) els.hiddenInput.blur();
+}
+
+async function restorePageFromLink() {
+    const parts = location.hash.slice(1).split('/');
+    const id = parts[0] === 'typing' ? parts[1] : null;
+    const selected = recentPassages.find(item => item.id === id);
+    if (selected) {
+        const attempts = parts[2] === 'review' || parts[2] === 'attempt'
+            ? await databaseRequest('attempts', 'readonly', store => store.getAll()) : [];
+        const attempt = attempts.filter(attempt => attempt.passage.id === selected.id && attempt.status === 'completed')
+            .sort((a, b) => b.completedAt - a.completedAt)[0];
+        if (attempt && attempt.passage.id === selected.id && attempt.status === 'completed') {
+            await openAttempt(attempt);
+            return;
+        }
+        await selectPassage(selected);
+    } else {
+        await preserveAbandoned();
+        state.isComplete = true;
+        els.modalOverlay.hidden = true;
+        showPage(false);
+    }
+}
+
+function setAttemptLink(attempt) {
+    const hash = `#typing/${attempt.passage.id}/review`;
+    if (location.hash !== hash) history.pushState(null, '', hash);
+}
+
+async function openAttempt(attempt, selected = [attempt]) {
+    if (saving) return;
+    await preserveAbandoned();
+    passage = attempt.passage;
+    state.words = [];
+    state.wordToVerse = [];
+    state.verseStartIndices = {};
+    for (const verse of passage.verses) {
+        state.verseStartIndices[verse.number] = state.words.length;
+        for (const word of verse.text.split(/\s+/)) {
+            state.words.push(word);
+            state.wordToVerse.push(verse.number);
+        }
+    }
+    state.currentBookIndex = passage.bookIndex;
+    state.currentChapter = passage.chapter;
+    const analysis = analyzeRecording(attempt);
+    replayAttempt = selected.length === 1 ? attempt : null;
+    replayAttempts = selected;
+    selectedAttemptIds = new Set(selected.map(item => item.id));
+    aggregateWordStats = null;
+    state.typedWords = analysis.finalState.typedWords;
+    state.currentWordIndex = state.words.length;
+    state.isComplete = true;
+    state.verseStartTime = null;
+    state.inputValue = '';
+    wordTimings = analysis.wordTimings;
+    attemptErrors = analysis.errors;
+    wordTraces = analysis.wordTraces;
+    reviewResult = analysis.result;
+    if (selected.length > 1) {
+        const analyses = selected.map(item => ({ id: item.id, ...analyzeRecording(item) }));
+        aggregateWordStats = {};
+        wordTimings = {};
+        wordTraces = {};
+        attemptErrors = analyses.flatMap(item => item.errors.map(error => ({ ...error, attemptId: item.id })));
+        state.words.forEach((word, index) => {
+            const times = analyses.map(item => item.wordTimings[index] || 0);
+            const speeds = times.map(time => time > 0 ? word.length * 12000 / time : 0);
+            wordTimings[index] = times.reduce((sum, time) => sum + time, 0) / times.length;
+            aggregateWordStats[index] = {
+                average: speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length,
+                fastest: Math.max(...speeds), slowest: Math.min(...speeds)
+            };
+            wordTraces[index] = analyses.filter(item => item.errors.some(error => error.wordIndex === index))
+                .flatMap((item, traceIndex) => [
+                    ...(traceIndex ? [{ char: ' | ' }] : []), ...(item.wordTraces[index] || [])
+                ]);
+        });
+        reviewResult = Object.fromEntries(['wpm', 'cleanWpm', 'accuracy', 'time'].map(key => [key,
+            analyses.reduce((sum, item) => sum + item.result[key], 0) / analyses.length
+        ]));
+        for (const key of ['wpm', 'cleanWpm', 'accuracy']) reviewResult[key] = Math.round(reviewResult[key]);
+    }
+    showPage(true, false);
+    setAttemptLink(attempt);
+    updateLocation();
+    updateStats();
+    updateProgress();
+    $('save-status').textContent = selected.length > 1 ? `averages across ${selected.length} attempts` : new Date(attempt.completedAt).toLocaleString();
+    renderReview();
+    await renderHistory();
+}
+
+startPractice().catch(error => {
+    $('practice-message').textContent = 'Practice storage is unavailable. Enable browser storage and reload.';
+    console.error(error);
+});
