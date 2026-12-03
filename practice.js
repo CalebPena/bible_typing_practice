@@ -15,6 +15,7 @@ let reviewResult = null;
 let completedAttempts = [];
 let selectedAttemptIds = new Set();
 let selectionAnchor = null;
+let historySort = { key: 'completedAt', direction: -1 };
 let aggregateWordStats = null;
 let replayAttempt = null;
 let replayAttempts = [];
@@ -892,17 +893,46 @@ async function renderHistory() {
     container.replaceChildren();
     if (!history.length) return;
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>attempt</th><th>wpm</th><th>cwpm</th><th>mistakes</th><th>time</th></tr></thead>';
+    const columns = [
+        { key: 'completedAt', label: 'attempt', direction: -1 },
+        { key: 'wpm', label: 'wpm', direction: -1 },
+        { key: 'cleanWpm', label: 'cwpm', direction: -1 },
+        { key: 'mistakes', label: 'mistakes', direction: 1 },
+        { key: 'time', label: 'time', direction: 1 }
+    ];
+    const getValue = (attempt, key) => key === 'completedAt' ? attempt.completedAt : attempt.result[key];
+    const orderedHistory = [...history].sort((a, b) => historySort.direction * (getValue(a, historySort.key) - getValue(b, historySort.key)) || b.completedAt - a.completedAt);
+    const head = document.createElement('thead');
+    const header = document.createElement('tr');
+    for (const column of columns) {
+        const cell = document.createElement('th');
+        const active = historySort.key === column.key;
+        cell.setAttribute('aria-sort', active ? historySort.direction === 1 ? 'ascending' : 'descending' : 'none');
+        const button = document.createElement('button');
+        button.className = 'history-sort-button';
+        button.textContent = column.label + (active ? historySort.direction === 1 ? ' ↑' : ' ↓' : '');
+        button.onclick = () => {
+            historySort = { key: column.key, direction: active ? -historySort.direction : column.direction };
+            renderHistory().catch(console.error);
+        };
+        cell.append(button);
+        header.append(cell);
+    }
+    head.append(header);
+    table.append(head);
     const body = document.createElement('tbody');
-    const mistakeRecords = new Set();
-    let fewestMistakes = Infinity;
-    for (const attempt of [...history].reverse()) {
-        if (attempt.result.mistakes < fewestMistakes) {
-            mistakeRecords.add(attempt.id);
-            fewestMistakes = attempt.result.mistakes;
+    const records = new Map(columns.slice(1).map(column => [column.key, new Set()]));
+    for (const column of columns.slice(1)) {
+        let best = column.direction === 1 ? Infinity : -Infinity;
+        for (const attempt of [...history].reverse()) {
+            const value = getValue(attempt, column.key);
+            if (column.direction === 1 ? value < best : value > best) {
+                records.get(column.key).add(attempt.id);
+                best = value;
+            }
         }
     }
-    for (const attempt of history) {
+    for (const attempt of orderedHistory) {
         const row = document.createElement('tr');
         row.className = 'attempt-row';
         row.classList.toggle('is-selected', selectedAttemptIds.has(attempt.id));
@@ -911,11 +941,11 @@ async function renderHistory() {
         row.setAttribute('aria-label', `View attempt from ${new Date(attempt.completedAt).toLocaleString()}`);
         const select = event => {
             const ids = new Set(selectedAttemptIds);
-            if (event.shiftKey && selectionAnchor && history.some(item => item.id === selectionAnchor)) {
-                const start = history.findIndex(item => item.id === selectionAnchor);
-                const end = history.findIndex(item => item.id === attempt.id);
+            if (event.shiftKey && selectionAnchor && orderedHistory.some(item => item.id === selectionAnchor)) {
+                const start = orderedHistory.findIndex(item => item.id === selectionAnchor);
+                const end = orderedHistory.findIndex(item => item.id === attempt.id);
                 if (!event.ctrlKey && !event.metaKey) ids.clear();
-                history.slice(Math.min(start, end), Math.max(start, end) + 1).forEach(item => ids.add(item.id));
+                orderedHistory.slice(Math.min(start, end), Math.max(start, end) + 1).forEach(item => ids.add(item.id));
             } else if (event.ctrlKey || event.metaKey) {
                 if (ids.has(attempt.id)) ids.delete(attempt.id);
                 else ids.add(attempt.id);
@@ -937,12 +967,9 @@ async function renderHistory() {
         for (const [index, value] of values.entries()) {
             const cell = document.createElement('td');
             cell.textContent = value;
-            if (index === 3 && mistakeRecords.has(attempt.id)) {
-                const badge = document.createElement('span');
-                badge.className = 'mistake-pb';
-                badge.textContent = 'PB';
-                badge.title = 'New lowest mistake count at the time of this attempt';
-                cell.append(badge);
+            if (records.get(columns[index].key)?.has(attempt.id)) {
+                cell.className = 'history-record';
+                cell.title = 'New personal best at the time of this attempt';
             }
             row.append(cell);
         }
