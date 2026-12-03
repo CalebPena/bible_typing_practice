@@ -81,6 +81,7 @@
 .attempt-row { cursor: pointer; }
 .attempt-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
 .attempt-history-heading h2 { margin-bottom: 0; }
+.attempt-bests { color: var(--accent); font-size: 0.9rem; margin-bottom: 1rem; }
 .attempt-selection-controls { display: flex; align-items: center; gap: 0.5rem; }
 .attempt-select-btn { padding: 0.5rem 0.9rem; border: 1px solid var(--text-secondary); border-radius: 5px; background: var(--bg-secondary); color: var(--text); font: inherit; cursor: pointer; }
 .attempt-select-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
