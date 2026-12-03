@@ -46,6 +46,32 @@ function stopWordReplay() {
     $('word-replay').hidden = true;
 }
 
+function configureReplayPractice(start, end) {
+    const selectedWords = state.words.slice(start, end + 1);
+    $('practice-replay').onclick = async () => {
+        if (saving || !selectedWords.length) return;
+        const button = $('practice-replay');
+        button.disabled = true;
+        try {
+            const repeats = Math.max(1, Math.ceil(10 / selectedWords.length));
+            const text = Array.from({ length: repeats }, () => selectedWords.join(' ')).join(' ');
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+            const key = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+            await selectPassage({
+                id: `practice-${key}`, kind: 'practice',
+                label: `practice · ${selectedWords.join(' ')}`,
+                bookIndex: 0, chapter: 1, start: 1, end: 1,
+                translation: 'practice', verses: [{ number: 1, text }]
+            });
+        } catch (error) {
+            $('word-replay-status').textContent = 'Could not start practice. Please try again.';
+            console.error(error);
+        } finally {
+            button.disabled = false;
+        }
+    };
+}
+
 function renderPassageReplay(text, frame) {
     text.replaceChildren();
     state.words.forEach((target, index) => {
@@ -76,6 +102,7 @@ function renderPassageReplay(text, frame) {
 function replaySelectedAttempts(wordIndex = null, endWordIndex = wordIndex) {
     if (replayAttempts.length === 1 && wordIndex === endWordIndex) { replayWord(wordIndex ?? 0, wordIndex === null); return; }
     stopWordReplay();
+    configureReplayPractice(wordIndex ?? 0, endWordIndex ?? state.words.length - 1);
     $('restart-word-replay').onclick = () => replaySelectedAttempts(wordIndex, endWordIndex);
     const container = $('word-replay-text');
     container.replaceChildren();
@@ -171,6 +198,7 @@ function renderWordReplay(text, frame, wordIndex) {
 function replayWord(wordIndex, wholePassage = false) {
     if (!replayAttempt || aggregateWordStats) return;
     stopWordReplay();
+    configureReplayPractice(wholePassage ? 0 : wordIndex, wholePassage ? state.words.length - 1 : wordIndex);
     $('restart-word-replay').onclick = () => replayWord(wordIndex, wholePassage);
     const frames = [];
     let elapsed = 0;
@@ -732,6 +760,10 @@ nextChapter = function () {
 updateLocation = function () {
     if (!passage) return;
     els.currentLocation.textContent = passage.label;
+    const isPractice = passage.kind === 'practice';
+    document.querySelector('.version-label').textContent = isPractice ? 'practice' : 'ESV';
+    els.openBible.hidden = isPractice;
+    els.copyContext.hidden = isPractice;
     els.openBible.href = `https://www.biblegateway.com/passage/?search=${encodeURIComponent(passage.label)}&version=ESV`;
 };
 
@@ -847,6 +879,10 @@ async function renderRecent(completed) {
         open.setAttribute('aria-label', `Practice ${recent.label}`);
         const heading = document.createElement('h2');
         heading.textContent = recent.label;
+        if (recent.kind === 'practice') {
+            heading.className = 'practice-card-title';
+            heading.title = recent.label;
+        }
         const preview = document.createElement('p');
         preview.className = 'passage-preview';
         preview.textContent = recent.verses.map(verse => verse.text).join(' ');
