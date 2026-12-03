@@ -923,7 +923,7 @@ async function renderHistory() {
         row.onkeydown = event => {
             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(event); }
         };
-        for (const value of [new Date(attempt.completedAt).toLocaleString(), attempt.result.wpm, attempt.result.cleanWpm, `${attempt.result.accuracy}%`, `${(attempt.result.time / 1000).toFixed(1)}s`]) {
+        for (const value of [new Date(attempt.completedAt).toLocaleString(), attempt.result.wpm, attempt.result.cleanWpm, `${attempt.result.accuracy}%`, `${(attempt.result.time / 1000).toFixed(2)}s`]) {
             const cell = document.createElement('td');
             cell.textContent = value;
             row.append(cell);
