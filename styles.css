@@ -1,4 +1,10 @@
 .practice-results { margin: 1.5rem 0 2rem; }
+.personal-best { padding: 1.25rem 1.5rem; margin-bottom: 1.5rem; border: 2px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+.personal-best-title { display: block; color: var(--accent); font-size: 1.4rem; font-weight: 600; margin-bottom: 1rem; }
+.personal-best-records { display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
+.personal-best-records strong { display: block; color: var(--text); font-size: 1.15rem; font-weight: normal; }
+.personal-best-records span { display: block; margin-top: 0.3rem; color: var(--text-secondary); font-size: 0.75rem; }
+.personal-best-stat { color: var(--accent); text-shadow: 0 0 16px color-mix(in srgb, var(--accent) 35%, transparent); }
 .typing-message { color: var(--error); font-size: 0.8rem; line-height: 1.6; margin-top: 1rem; }
 .practice-results h2 { font-size: 1rem; font-weight: normal; color: var(--text-secondary); margin-bottom: 1rem; }
 .review-verse { font-size: 1.5rem; line-height: 2.5; margin: 1.5rem 0 2rem; overflow-wrap: anywhere; }

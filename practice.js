@@ -375,8 +375,53 @@ function analyzeRecording(attempt, endTime = null) {
     };
 }
 
+function showPersonalBest(attempt, attempts) {
+    const previous = attempts.filter(item => item.passage.id === attempt.passage.id && item.id !== attempt.id
+        && item.status === 'completed' && item.completedAt <= attempt.completedAt)
+        .map(item => analyzeRecording(item).result);
+    const result = analyzeRecording(attempt).result;
+    const records = [];
+    const definitions = [
+        { key: 'wpm', element: els.wpm, label: 'WPM', lower: false },
+        { key: 'cleanWpm', element: els.cleanWpm, label: 'CWPM', lower: false },
+        { key: 'time', element: $('timer'), label: 'fastest time', lower: true }
+    ];
+    for (const { key, element, label, lower } of definitions) {
+        const best = previous.length ? (lower ? Math.min : Math.max)(...previous.map(item => item[key])) : null;
+        const isBest = best === null || (lower ? result[key] < best : result[key] > best);
+        element.classList.toggle('personal-best-stat', isBest);
+        if (!isBest) continue;
+        const value = lower ? `${(result[key] / 1000).toFixed(2)}s` : String(result[key]);
+        const improvement = best === null ? 'first attempt' : lower
+            ? `${((best - result[key]) / 1000).toFixed(2)}s faster`
+            : `+${result[key] - best} over ${best}`;
+        records.push({ label, value, improvement });
+    }
+    const banner = $('personal-best');
+    banner.replaceChildren();
+    banner.hidden = !records.length;
+    if (!records.length) return;
+    const title = document.createElement('strong');
+    title.className = 'personal-best-title';
+    title.textContent = '★ new personal best';
+    const details = document.createElement('div');
+    details.className = 'personal-best-records';
+    for (const record of records) {
+        const item = document.createElement('div');
+        const value = document.createElement('strong');
+        value.textContent = `${record.value} ${record.label}`;
+        const improvement = document.createElement('span');
+        improvement.textContent = record.improvement;
+        item.append(value, improvement);
+        details.append(item);
+    }
+    banner.append(title, details);
+}
+
 function renderReview() {
     stopWordReplay();
+    $('personal-best').hidden = true;
+    for (const element of [els.wpm, els.cleanWpm, $('timer')]) element.classList.remove('personal-best-stat');
     const back = $('back-to-parent');
     back.hidden = passage.kind !== 'practice' || !parentLink;
     if (parentLink) back.href = parentLink;
@@ -697,6 +742,7 @@ completeChapter = async function () {
         finalState: analysis.finalState
     };
     try {
+        const previousAttempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
         await databaseRequest('attempts', 'readwrite', store => store.put(attempt));
         recording = null;
         $('save-status').textContent = '';
@@ -704,6 +750,7 @@ completeChapter = async function () {
         selectionAnchor = attempt.id;
         await renderHistory();
         setAttemptLink(attempt);
+        showPersonalBest(attempt, previousAttempts);
     } catch (error) {
         $('save-status').textContent = 'Could not save this attempt.';
         console.error(error);
@@ -731,6 +778,7 @@ fetchChapter = async function () {
     clearIdleTimer();
     wordTimings = {};
     reviewResult = null;
+    for (const element of [els.wpm, els.cleanWpm, $('timer')]) element.classList.remove('personal-best-stat');
     aggregateWordStats = null;
     replayAttempt = null;
     replayAttempts = [];
@@ -1260,6 +1308,7 @@ async function openAttempt(attempt, selected = [attempt], from = passage?.id ===
     $('save-status').textContent = selected.length > 1 ? `averages across ${selected.length} attempts` : new Date(attempt.completedAt).toLocaleString();
     renderReview();
     await renderHistory();
+    if (selected.length === 1) showPersonalBest(attempt, completedAttempts);
 }
 
 startPractice().catch(error => {
