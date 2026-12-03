@@ -699,7 +699,7 @@ async function renderHistory() {
     els.overallProgress.textContent = completed.length;
     const history = completed.filter(attempt => attempt.passage.id === passage?.id).sort((a, b) => b.completedAt - a.completedAt);
     $('attempt-bests').textContent = history.length
-        ? `best ${Math.max(...history.map(attempt => attempt.result.wpm))} wpm · fastest ${(Math.min(...history.map(attempt => attempt.result.time)) / 1000).toFixed(1)}s`
+        ? `best ${Math.max(...history.map(attempt => attempt.result.wpm))} wpm · best ${Math.max(...history.map(attempt => attempt.result.cleanWpm))} cwpm · fastest ${(Math.min(...history.map(attempt => attempt.result.time)) / 1000).toFixed(1)}s`
         : '';
     $('select-last-ten').disabled = !history.length;
     $('select-all-attempts').disabled = !history.length;
