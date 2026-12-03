@@ -805,20 +805,6 @@ async function renderRecent(completed) {
         const bestLabel = document.createElement('span');
         bestLabel.textContent = 'best wpm';
         best.append(bestValue, bestLabel);
-        const chart = document.createElement('div');
-        chart.className = 'passage-speed-chart';
-        const chronological = [...attempts].reverse();
-        chart.setAttribute('aria-label', chronological.length
-            ? `Last ${chronological.length} attempts, oldest to newest: ${chronological.map(attempt => attempt.result.wpm).join(', ')} WPM`
-            : 'No attempts yet');
-        for (const attempt of chronological) {
-            const bar = document.createElement('span');
-            bar.className = 'passage-speed-bar';
-            bar.textContent = attempt.result.wpm;
-            bar.classList.toggle('is-best', attempt.result.wpm === bestWpm);
-            bar.title = `${attempt.result.wpm} WPM · ${new Date(attempt.completedAt).toLocaleString()}`;
-            chart.append(bar);
-        }
         const stats = document.createElement('div');
         stats.className = 'passage-card-stats';
         for (const [key, label, suffix] of [['wpm', 'avg wpm', ''], ['cleanWpm', 'avg cwpm', ''], ['accuracy', 'avg accuracy', '%']]) {
@@ -833,7 +819,7 @@ async function renderRecent(completed) {
         const count = document.createElement('p');
         count.className = 'passage-card-count';
         count.textContent = attempts.length ? `last ${attempts.length} completed attempt${attempts.length === 1 ? '' : 's'} · practice →` : 'no attempts yet · practice →';
-        open.append(heading, preview, best, chart, stats, count);
+        open.append(heading, preview, best, stats, count);
         open.onclick = event => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
