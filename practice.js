@@ -816,10 +816,7 @@ async function renderRecent(completed) {
             stat.append(value, caption);
             stats.append(stat);
         }
-        const count = document.createElement('p');
-        count.className = 'passage-card-count';
-        count.textContent = attempts.length ? `last ${attempts.length} completed attempt${attempts.length === 1 ? '' : 's'} · practice →` : 'no attempts yet · practice →';
-        open.append(heading, preview, best, stats, count);
+        open.append(heading, preview, best, stats);
         open.onclick = event => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
