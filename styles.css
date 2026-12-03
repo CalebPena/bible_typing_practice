@@ -4,7 +4,9 @@
 .review-verse { font-size: 1.5rem; line-height: 2.5; margin: 1.5rem 0 2rem; overflow-wrap: anywhere; }
 .review-word { position: relative; display: inline-block; white-space: nowrap; vertical-align: top; cursor: help; }
 .review-word:hover, .review-word:focus { z-index: 5; }
-.replayable-word { cursor: pointer; }
+.replayable-word { cursor: pointer; user-select: none; }
+.review-word.replay-range-selected { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 3px; }
+.review-word.replay-range-selected .word-tooltip { display: none; }
 .replayable-word:focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; border-radius: 2px; }
 .word-replay { background: var(--bg-secondary); padding: 1rem 1.25rem; border-radius: 6px; margin-bottom: 1.5rem; }
 .word-replay-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; color: var(--text-secondary); font-size: 0.8rem; }

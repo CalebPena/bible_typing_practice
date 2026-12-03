@@ -16,6 +16,29 @@ let aggregateWordStats = null;
 let replayAttempt = null;
 let replayAttempts = [];
 let replayFrame = null;
+let replayDrag = null;
+let suppressWordClick = false;
+
+function highlightReplayRange() {
+    document.querySelectorAll('.review-word').forEach((element, index) => {
+        element.classList.toggle('replay-range-selected', Boolean(replayDrag)
+            && index >= Math.min(replayDrag.start, replayDrag.end) && index <= Math.max(replayDrag.start, replayDrag.end));
+    });
+}
+
+document.addEventListener('pointerup', () => {
+    if (!replayDrag) return;
+    const { start, end } = replayDrag;
+    replayDrag = null;
+    if (start !== end) {
+        suppressWordClick = true;
+        document.querySelectorAll('.review-word').forEach(word => word.classList.add('replay-tooltip-hidden'));
+        replaySelectedAttempts(Math.min(start, end), Math.max(start, end));
+        $('word-replay').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    highlightReplayRange();
+});
+document.addEventListener('pointercancel', () => { replayDrag = null; highlightReplayRange(); });
 
 function stopWordReplay() {
     if (replayFrame !== null) cancelAnimationFrame(replayFrame);
@@ -50,10 +73,10 @@ function renderPassageReplay(text, frame) {
     });
 }
 
-function replaySelectedAttempts(wordIndex = null) {
-    if (replayAttempts.length === 1) { replayWord(wordIndex ?? 0, wordIndex === null); return; }
+function replaySelectedAttempts(wordIndex = null, endWordIndex = wordIndex) {
+    if (replayAttempts.length === 1 && wordIndex === endWordIndex) { replayWord(wordIndex ?? 0, wordIndex === null); return; }
     stopWordReplay();
-    $('restart-word-replay').onclick = () => replaySelectedAttempts(wordIndex);
+    $('restart-word-replay').onclick = () => replaySelectedAttempts(wordIndex, endWordIndex);
     const container = $('word-replay-text');
     container.replaceChildren();
     const lanes = replayAttempts.flatMap(attempt => {
@@ -65,8 +88,9 @@ function replaySelectedAttempts(wordIndex = null) {
             let previous = null;
             const wordEvents = [];
             for (const event of events) {
-                if (previous?.state.wordIndex === wordIndex) elapsed += Math.max(0, event.time - previous.time);
-                if (event.state.wordIndex === wordIndex || previous?.state.wordIndex === wordIndex) {
+                const inRange = index => index >= wordIndex && index <= endWordIndex;
+                if (previous && inRange(previous.state.wordIndex)) elapsed += Math.max(0, event.time - previous.time);
+                if (inRange(event.state.wordIndex) || (previous && inRange(previous.state.wordIndex))) {
                     wordEvents.push({ ...event, time: elapsed });
                 }
                 previous = event;
@@ -90,7 +114,7 @@ function replaySelectedAttempts(wordIndex = null) {
     $('word-replay').hidden = false;
     $('word-replay-label').textContent = wordIndex === null
         ? `replaying ${lanes.length} attempts together · original speed`
-        : `replaying “${state.words[wordIndex]}” · ${lanes.length} attempts · original speed`;
+        : `replaying “${state.words.slice(wordIndex, endWordIndex + 1).join(' ')}” · ${lanes.length} attempt${lanes.length === 1 ? '' : 's'} · original speed`;
     $('stop-word-replay').onclick = stopWordReplay;
     const startedAt = performance.now();
     function animate(now) {
@@ -100,7 +124,15 @@ function replaySelectedAttempts(wordIndex = null) {
             while (lane.index + 1 < lane.events.length && lane.events[lane.index + 1].time - lane.offset <= time) lane.index++;
             if (lane.rendered !== lane.index) {
                 if (wordIndex === null) renderPassageReplay(lane.text, lane.events[lane.index]);
-                else renderWordReplay(lane.text, lane.events[lane.index], wordIndex);
+                else {
+                    lane.text.replaceChildren();
+                    for (let index = wordIndex; index <= endWordIndex; index++) {
+                        const word = document.createElement('span');
+                        word.className = 'passage-replay-word';
+                        renderWordReplay(word, lane.events[lane.index], index);
+                        lane.text.append(word, document.createTextNode(' '));
+                    }
+                }
                 lane.rendered = lane.index;
             }
             const done = lane.index === lane.events.length - 1;
@@ -116,7 +148,8 @@ function replaySelectedAttempts(wordIndex = null) {
 
 function renderWordReplay(text, frame, wordIndex) {
     const word = state.words[wordIndex];
-    const value = frame.state.wordIndex === wordIndex ? frame.state.inputValue : frame.state.typedWords[wordIndex] || '';
+    const value = frame.state.wordIndex === wordIndex ? frame.state.inputValue
+        : frame.state.wordIndex > wordIndex ? frame.state.typedWords[wordIndex] || '' : '';
     text.replaceChildren();
     for (let index = 0; index < Math.max(word.length, value.length); index++) {
         const letter = document.createElement('span');
@@ -124,10 +157,10 @@ function renderWordReplay(text, frame, wordIndex) {
         letter.textContent = value[index] || word[index];
         letter.style.color = index >= value.length ? 'var(--text-secondary)'
             : error ? ERROR_COLORS[error.errorType] : value[index] === word[index] ? 'var(--text)' : 'var(--error)';
-        if (index === value.length) letter.className = 'replay-caret';
+        if (frame.state.wordIndex === wordIndex && index === value.length) letter.className = 'replay-caret';
         text.append(letter);
     }
-    if (value.length >= word.length) {
+    if (frame.state.wordIndex === wordIndex && value.length >= word.length) {
         const caret = document.createElement('span');
         caret.className = 'replay-caret';
         caret.textContent = '\u200b';
@@ -337,6 +370,18 @@ function renderReview() {
         const difference = averageSpeed > 0 ? Math.round((speeds[wordIndex] / averageSpeed - 1) * 100) : 0;
         element.tabIndex = 0;
         if (replayAttempts.length) {
+            element.onpointerdown = event => {
+                if (event.button !== 0) return;
+                suppressWordClick = false;
+                replayDrag = { start: wordIndex, end: wordIndex };
+                highlightReplayRange();
+            };
+            element.onpointerenter = () => {
+                if (!replayDrag) return;
+                replayDrag.end = wordIndex;
+                highlightReplayRange();
+            };
+            element.ondragstart = event => event.preventDefault();
             element.classList.add('replayable-word');
             element.setAttribute('role', 'button');
             element.setAttribute('aria-label', `Replay ${word}`);
@@ -345,7 +390,10 @@ function renderReview() {
                 replaySelectedAttempts(wordIndex);
                 $('word-replay').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
             };
-            element.onclick = startReplay;
+            element.onclick = () => {
+                if (suppressWordClick) { suppressWordClick = false; return; }
+                startReplay();
+            };
             element.onmouseleave = () => element.classList.remove('replay-tooltip-hidden');
             element.onblur = () => element.classList.remove('replay-tooltip-hidden');
             element.onkeydown = event => {
