@@ -7,6 +7,7 @@ let saving = false;
 let recentPassages = [];
 let hidePractices = false;
 let parentLink = null;
+let startingPractice = false;
 let wordTimings = {};
 let attemptErrors = [];
 let wordTraces = {};
@@ -51,28 +52,54 @@ function stopWordReplay() {
 function configureReplayPractice(start, end) {
     const selectedWords = state.words.slice(start, end + 1);
     const sourceLink = location.hash;
-    $('practice-replay').onclick = async () => {
-        if (saving || !selectedWords.length) return;
-        const button = $('practice-replay');
-        button.disabled = true;
-        try {
-            const repeats = Math.max(1, Math.ceil(5 / selectedWords.length));
-            const text = Array.from({ length: repeats }, () => selectedWords.join(' ')).join(' ');
-            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-            const key = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
-            await selectPassage({
-                id: `practice-${key}`, kind: 'practice',
-                label: `practice · ${selectedWords.join(' ')}`,
-                bookIndex: 0, chapter: 1, start: 1, end: 1,
-                translation: 'practice', verses: [{ number: 1, text }]
-            }, sourceLink);
-        } catch (error) {
-            $('word-replay-status').textContent = 'Could not start practice. Please try again.';
-            console.error(error);
-        } finally {
-            button.disabled = false;
+    $('practice-replay').onclick = () => startWordPractice(selectedWords, sourceLink);
+}
+
+async function startWordPractice(selectedWords, sourceLink = location.hash) {
+    if (saving || startingPractice || !selectedWords.length) return;
+    startingPractice = true;
+    const button = $('practice-replay');
+    button.disabled = true;
+    try {
+        const repeats = Math.max(1, Math.ceil(5 / selectedWords.length));
+        const text = Array.from({ length: repeats }, () => selectedWords.join(' ')).join(' ');
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        const key = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+        await selectPassage({
+            id: `practice-${key}`, kind: 'practice',
+            label: `practice · ${selectedWords.join(' ')}`,
+            bookIndex: 0, chapter: 1, start: 1, end: 1,
+            translation: 'practice', verses: [{ number: 1, text }]
+        }, sourceLink);
+    } catch (error) {
+        $('save-status').textContent = 'Could not start practice. Please try again.';
+        console.error(error);
+    } finally {
+        button.disabled = false;
+        startingPractice = false;
+    }
+}
+
+function practiceReviewWords(key, includeContext) {
+    let indices;
+    if (key === 'e') {
+        indices = [...new Set(attemptErrors.map(error => error.wordIndex))].sort((a, b) => a - b);
+        if (!indices.length) {
+            $('save-status').textContent = 'No words with errors in this selection.';
+            return;
         }
-    };
+    } else {
+        const candidates = state.words.map((word, index) => ({ index,
+            wpm: aggregateWordStats?.[index]?.average ?? (wordTimings[index] > 0 ? word.length * 12000 / wordTimings[index] : null)
+        })).filter(item => item.wpm !== null);
+        candidates.sort((a, b) => a.wpm - b.wpm);
+        if (!candidates.length) return;
+        const slowest = candidates[0].index;
+        indices = includeContext
+            ? [slowest - 1, slowest, slowest + 1].filter(index => index >= 0 && index < state.words.length)
+            : [slowest];
+    }
+    startWordPractice(indices.map(index => state.words[index]));
 }
 
 function renderPassageReplay(text, frame) {
@@ -1142,6 +1169,20 @@ async function startPractice() {
     els.copyMenu.onclick = handleCopyMenuClick;
     document.addEventListener('click', () => { setStatsMenuOpen(false); setCopyMenuOpen(false); });
     document.addEventListener('keydown', event => {
+        const key = event.key.toLowerCase();
+        const reviewShortcut = !$('practice-results').hidden && !saving && !event.repeat
+            && !event.ctrlKey && !event.metaKey && !event.altKey
+            && !event.target.closest('input, select, textarea, [contenteditable="true"]');
+        if (reviewShortcut && (key === 'p' || (key === 'e' && !event.shiftKey))) {
+            event.preventDefault();
+            practiceReviewWords(key, event.shiftKey);
+            return;
+        }
+        if (reviewShortcut && key === 'b' && !event.shiftKey && !$('back-to-parent').hidden) {
+            event.preventDefault();
+            $('back-to-parent').click();
+            return;
+        }
         if (event.key.toLowerCase() === 'r' && !event.repeat && !$('practice-results').hidden
             && !event.ctrlKey && !event.metaKey && !event.altKey
             && !event.target.closest('input, select, textarea, [contenteditable="true"]')) {
