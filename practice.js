@@ -5,6 +5,7 @@ let recording = null;
 let loadSequence = 0;
 let saving = false;
 let recentPassages = [];
+let hidePractices = false;
 let wordTimings = {};
 let attemptErrors = [];
 let wordTraces = {};
@@ -535,7 +536,7 @@ function databaseRequest(storeName, mode, action) {
 saveState = function () {
     localStorage.setItem(PRACTICE_STATE_KEY, JSON.stringify({
         theme: state.theme, statVisibility: state.statVisibility,
-        progressDisplayMode: state.progressDisplayMode, passage
+        progressDisplayMode: state.progressDisplayMode, passage, hidePractices
     }));
 };
 saveVerseProgress = function () {};
@@ -855,14 +856,15 @@ async function renderRecent(completed) {
     }
     const container = $('recent-passages');
     container.replaceChildren();
-    if (!recentPassages.length) {
+    const visiblePassages = recentPassages.filter(item => !hidePractices || item.kind !== 'practice');
+    if (!visiblePassages.length) {
         const empty = document.createElement('p');
         empty.className = 'empty-passages';
-        empty.textContent = 'Create a passage to start practicing.';
+        empty.textContent = recentPassages.length ? 'No passages to show. Uncheck hide practices to see your practice sessions.' : 'Create a passage to start practicing.';
         container.append(empty);
         return;
     }
-    const sorted = [...recentPassages].sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || b.lastUsedAt - a.lastUsedAt);
+    const sorted = visiblePassages.sort((a, b) => Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) || b.lastUsedAt - a.lastUsedAt);
     for (const recent of sorted) {
         const passageAttempts = completed.filter(attempt => attempt.passage.id === recent.id)
             .sort((a, b) => b.completedAt - a.completedAt);
@@ -968,6 +970,13 @@ async function startPractice() {
         request.onerror = () => reject(request.error);
     });
     const saved = JSON.parse(localStorage.getItem(PRACTICE_STATE_KEY) || '{}');
+    hidePractices = Boolean(saved.hidePractices);
+    $('hide-practices').checked = hidePractices;
+    $('hide-practices').onchange = event => {
+        hidePractices = event.target.checked;
+        saveState();
+        renderRecent();
+    };
     state.theme = saved.theme || 'dark';
     state.statVisibility.timer = false;
     Object.assign(state.statVisibility, saved.statVisibility);
