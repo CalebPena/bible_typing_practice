@@ -95,6 +95,7 @@
 .practice-history table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
 .practice-history td, .practice-history th { padding: 0.6rem; border-bottom: 1px solid var(--bg-secondary); }
 .attempt-row { cursor: pointer; }
+.mistake-pb { display: inline-block; margin-left: 0.5rem; padding: 0.1rem 0.35rem; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); font-size: 0.65rem; }
 .attempt-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
 .attempt-history-heading h2 { margin-bottom: 0; }
 .attempt-bests { color: var(--accent); font-size: 0.9rem; margin-bottom: 1rem; }

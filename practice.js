@@ -397,7 +397,7 @@ function analyzeRecording(attempt, endTime = null) {
         result: {
             wpm: time > 0 ? Math.round(chars * 12000 / time) : 0,
             cleanWpm: cleanTime > 0 ? Math.round(chars * 12000 / cleanTime) : 0,
-            accuracy: total ? Math.round(correct / total * 100) : 100, time
+            accuracy: total ? Math.round(correct / total * 100) : 100, mistakes: errors.size, time
         }, wordTimings: timings, errors: [...errors.values()], wordTraces: traces, finalState
     };
 }
@@ -411,15 +411,17 @@ function showPersonalBest(attempt, attempts) {
     const definitions = [
         { key: 'wpm', element: els.wpm, label: 'WPM', lower: false },
         { key: 'cleanWpm', element: els.cleanWpm, label: 'CWPM', lower: false },
-        { key: 'time', element: $('timer'), label: 'fastest time', lower: true }
+        { key: 'time', element: $('timer'), label: 'fastest time', lower: true },
+        { key: 'mistakes', element: null, label: 'mistakes', lower: true }
     ];
     for (const { key, element, label, lower } of definitions) {
         const best = previous.length ? (lower ? Math.min : Math.max)(...previous.map(item => item[key])) : null;
         const isBest = best === null || (lower ? result[key] < best : result[key] > best);
-        element.classList.toggle('personal-best-stat', isBest);
+        element?.classList.toggle('personal-best-stat', isBest);
         if (!isBest) continue;
-        const value = lower ? `${(result[key] / 1000).toFixed(2)}s` : String(result[key]);
-        const improvement = best === null ? 'first attempt' : lower
+        const value = key === 'time' ? `${(result[key] / 1000).toFixed(2)}s` : String(result[key]);
+        const improvement = best === null ? 'first attempt' : key === 'mistakes'
+            ? `${best - result[key]} fewer than ${best}` : lower
             ? `${((best - result[key]) / 1000).toFixed(2)}s faster`
             : `+${result[key] - best} over ${best}`;
         records.push({ label, value, improvement });
@@ -890,8 +892,16 @@ async function renderHistory() {
     container.replaceChildren();
     if (!history.length) return;
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>attempt</th><th>wpm</th><th>cwpm</th><th>accuracy</th><th>time</th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>attempt</th><th>wpm</th><th>cwpm</th><th>mistakes</th><th>time</th></tr></thead>';
     const body = document.createElement('tbody');
+    const mistakeRecords = new Set();
+    let fewestMistakes = Infinity;
+    for (const attempt of [...history].reverse()) {
+        if (attempt.result.mistakes < fewestMistakes) {
+            mistakeRecords.add(attempt.id);
+            fewestMistakes = attempt.result.mistakes;
+        }
+    }
     for (const attempt of history) {
         const row = document.createElement('tr');
         row.className = 'attempt-row';
@@ -923,9 +933,17 @@ async function renderHistory() {
         row.onkeydown = event => {
             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(event); }
         };
-        for (const value of [new Date(attempt.completedAt).toLocaleString(), attempt.result.wpm, attempt.result.cleanWpm, `${attempt.result.accuracy}%`, `${(attempt.result.time / 1000).toFixed(2)}s`]) {
+        const values = [new Date(attempt.completedAt).toLocaleString(), attempt.result.wpm, attempt.result.cleanWpm, attempt.result.mistakes, `${(attempt.result.time / 1000).toFixed(2)}s`];
+        for (const [index, value] of values.entries()) {
             const cell = document.createElement('td');
             cell.textContent = value;
+            if (index === 3 && mistakeRecords.has(attempt.id)) {
+                const badge = document.createElement('span');
+                badge.className = 'mistake-pb';
+                badge.textContent = 'PB';
+                badge.title = 'New lowest mistake count at the time of this attempt';
+                cell.append(badge);
+            }
             row.append(cell);
         }
         body.append(row);
@@ -1350,7 +1368,7 @@ async function openAttempt(attempt, selected = [attempt], from = passage?.id ===
                     ...(traceIndex ? [{ char: ' | ' }] : []), ...(item.wordTraces[index] || [])
                 ]);
         });
-        reviewResult = Object.fromEntries(['wpm', 'cleanWpm', 'accuracy', 'time'].map(key => [key,
+        reviewResult = Object.fromEntries(['wpm', 'cleanWpm', 'accuracy', 'mistakes', 'time'].map(key => [key,
             analyses.reduce((sum, item) => sum + item.result[key], 0) / analyses.length
         ]));
         for (const key of ['wpm', 'cleanWpm', 'accuracy']) reviewResult[key] = Math.round(reviewResult[key]);
