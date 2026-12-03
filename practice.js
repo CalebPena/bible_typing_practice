@@ -807,16 +807,14 @@ async function renderRecent(completed) {
         best.append(bestValue, bestLabel);
         const chart = document.createElement('div');
         chart.className = 'passage-speed-chart';
-        chart.setAttribute('role', 'img');
         const chronological = [...attempts].reverse();
         chart.setAttribute('aria-label', chronological.length
             ? `Last ${chronological.length} attempts, oldest to newest: ${chronological.map(attempt => attempt.result.wpm).join(', ')} WPM`
             : 'No attempts yet');
-        const chartMax = Math.max(1, ...attempts.map(attempt => attempt.result.wpm));
         for (const attempt of chronological) {
             const bar = document.createElement('span');
             bar.className = 'passage-speed-bar';
-            bar.style.height = `${Math.max(4, attempt.result.wpm / chartMax * 100)}%`;
+            bar.textContent = attempt.result.wpm;
             bar.classList.toggle('is-best', attempt.result.wpm === bestWpm);
             bar.title = `${attempt.result.wpm} WPM · ${new Date(attempt.completedAt).toLocaleString()}`;
             chart.append(bar);

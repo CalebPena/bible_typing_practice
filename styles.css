@@ -58,9 +58,10 @@
 .passage-best { display: flex; align-items: baseline; gap: 0.65rem; margin: 1.25rem 0 0.75rem; }
 .passage-best strong { font-size: 3.5rem; line-height: 1; font-weight: normal; color: var(--accent); letter-spacing: -2px; }
 .passage-best > span { font-size: 0.8rem; color: var(--text-secondary); }
-.passage-speed-chart { display: flex; align-items: flex-end; gap: 4px; height: 36px; margin: 0.75rem 0; }
-.passage-speed-bar { flex: 0 1 calc((100% - 36px) / 10); background: var(--accent); opacity: 0.45; border-radius: 2px 2px 0 0; min-width: 0; }
-.passage-speed-bar.is-best, .passage-speed-bar:last-child { opacity: 1; }
+.passage-speed-chart { display: flex; align-items: center; gap: 0.5rem; min-height: 1.75rem; margin: 0.75rem 0; flex-wrap: wrap; }
+.passage-speed-bar { color: var(--text-secondary); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.passage-speed-bar.is-best { color: var(--accent); }
+.passage-speed-bar:last-child { color: var(--text); }
 .passage-speed-chart + .passage-card-stats { margin: 1rem 0; }
 .passage-speed-chart + .passage-card-stats strong { font-size: 1.2rem; }
 .passage-card-stats strong { display: block; font-size: 1.8rem; font-weight: normal; }
