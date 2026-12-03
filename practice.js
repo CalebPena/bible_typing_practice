@@ -1168,7 +1168,21 @@ async function startPractice() {
     els.copyContext.onclick = toggleCopyMenu;
     els.copyMenu.onclick = handleCopyMenuClick;
     document.addEventListener('click', () => { setStatsMenuOpen(false); setCopyMenuOpen(false); });
+    $('close-shortcut-help').onclick = () => $('shortcut-help').close();
     document.addEventListener('keydown', event => {
+        if (document.querySelector('dialog[open]')) return;
+        if (event.key === '?' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey
+            && !event.target.closest('input, select, textarea, [contenteditable="true"]')) {
+            event.preventDefault();
+            $('shortcut-help').showModal();
+            return;
+        }
+        if (event.key === 'Escape') {
+            stopWordReplay();
+            setStatsMenuOpen(false);
+            setCopyMenuOpen(false);
+            return;
+        }
         const key = event.key.toLowerCase();
         const reviewShortcut = !$('practice-results').hidden && !saving && !event.repeat
             && !event.ctrlKey && !event.metaKey && !event.altKey

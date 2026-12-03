@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bible Type Practice</title>
-    <link rel="stylesheet" href="styles.css?v=20261203-11">
+    <link rel="stylesheet" href="styles.css?v=20261203-13">
 </head>
 <body>
     <div class="container">
@@ -140,6 +140,23 @@
             Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®),
             © 2001 by Crossway, a publishing ministry of Good News Publishers. Used by permission. All rights reserved.
         </div>
+        <dialog id="shortcut-help" class="create-passage-dialog" aria-labelledby="shortcut-help-title">
+            <div class="word-replay-heading">
+                <h2 id="shortcut-help-title">keyboard shortcuts</h2>
+                <button id="close-shortcut-help" class="attempt-select-btn" autofocus>close</button>
+            </div>
+            <dl class="shortcut-list">
+                <dt><kbd>P</kbd></dt><dd>Practice the slowest word</dd>
+                <dt><kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>Practice the slowest word with its neighbors</dd>
+                <dt><kbd>E</kbd></dt><dd>Practice words with errors</dd>
+                <dt><kbd>B</kbd></dt><dd>Back to parent</dd>
+                <dt><kbd>R</kbd></dt><dd>Start or restart replay</dd>
+                <dt><kbd>Enter</kbd></dt><dd>Practice again</dd>
+                <dt><kbd>Esc</kbd></dt><dd>Close replay or dialog</dd>
+                <dt><kbd>?</kbd></dt><dd>Show keyboard shortcuts</dd>
+            </dl>
+            <p class="shortcut-note">Practice and replay shortcuts work on the review screen.</p>
+        </dialog>
         <div id="modal-overlay" hidden></div>
         <section id="practice-results" class="practice-results" hidden aria-label="Practice review">
                 <div id="personal-best" class="personal-best" role="status" hidden></div>
@@ -177,6 +194,6 @@
     </div>
 
     <script src="app.js?v=20261203-3"></script>
-    <script src="practice.js?v=20261203-12"></script>
+    <script src="practice.js?v=20261203-13"></script>
 </body>
 </html>
