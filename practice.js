@@ -6,6 +6,7 @@ let loadSequence = 0;
 let saving = false;
 let recentPassages = [];
 let hidePractices = false;
+let parentLink = null;
 let wordTimings = {};
 let attemptErrors = [];
 let wordTraces = {};
@@ -49,6 +50,7 @@ function stopWordReplay() {
 
 function configureReplayPractice(start, end) {
     const selectedWords = state.words.slice(start, end + 1);
+    const sourceLink = location.hash;
     $('practice-replay').onclick = async () => {
         if (saving || !selectedWords.length) return;
         const button = $('practice-replay');
@@ -63,7 +65,7 @@ function configureReplayPractice(start, end) {
                 label: `practice · ${selectedWords.join(' ')}`,
                 bookIndex: 0, chapter: 1, start: 1, end: 1,
                 translation: 'practice', verses: [{ number: 1, text }]
-            });
+            }, sourceLink);
         } catch (error) {
             $('word-replay-status').textContent = 'Could not start practice. Please try again.';
             console.error(error);
@@ -375,6 +377,15 @@ function analyzeRecording(attempt, endTime = null) {
 
 function renderReview() {
     stopWordReplay();
+    const back = $('back-to-parent');
+    back.hidden = passage.kind !== 'practice' || !parentLink;
+    if (parentLink) back.href = parentLink;
+    back.onclick = async event => {
+        event.preventDefault();
+        if (saving || !parentLink) return;
+        history.pushState(null, '', parentLink);
+        await restorePageFromLink();
+    };
     $('replay-passage').hidden = !replayAttempts.length;
     $('replay-passage').onclick = () => {
         document.querySelectorAll('.review-word').forEach(word => word.classList.add('replay-tooltip-hidden'));
@@ -935,10 +946,11 @@ async function renderRecent(completed) {
     }
 }
 
-async function selectPassage(selected) {
+async function selectPassage(selected, from = null) {
     if (saving) return;
     try {
         await preserveAbandoned();
+        parentLink = selected.kind === 'practice' ? from : null;
         passage = selected;
         $('book-select').value = selected.bookIndex;
         $('chapter-select').value = selected.chapter;
@@ -1141,7 +1153,7 @@ function showPage(typing, updateLink = true) {
     $('home-page').hidden = typing;
     $('typing-page').hidden = !typing;
     $('practice-history').hidden = true;
-    const url = typing ? `#typing/${passage.id}` : location.pathname;
+    const url = typing ? `#typing/${passage.id}${parentQuery()}` : location.pathname;
     if (updateLink && (typing ? location.hash !== url : Boolean(location.hash))) {
         history.pushState(null, '', url);
     }
@@ -1150,7 +1162,12 @@ function showPage(typing, updateLink = true) {
 }
 
 async function restorePageFromLink() {
-    const parts = location.hash.slice(1).split('/');
+    const separator = location.hash.indexOf('?');
+    const route = separator < 0 ? location.hash : location.hash.slice(0, separator);
+    const query = new URLSearchParams(separator < 0 ? '' : location.hash.slice(separator + 1));
+    const source = query.get('from');
+    const from = source?.startsWith('#typing/') ? source : null;
+    const parts = route.slice(1).split('/');
     const id = parts[0] === 'typing' ? parts[1] : null;
     const selected = recentPassages.find(item => item.id === id);
     if (selected) {
@@ -1159,10 +1176,10 @@ async function restorePageFromLink() {
         const attempt = attempts.filter(attempt => attempt.passage.id === selected.id && attempt.status === 'completed')
             .sort((a, b) => b.completedAt - a.completedAt)[0];
         if (attempt && attempt.passage.id === selected.id && attempt.status === 'completed') {
-            await openAttempt(attempt);
+            await openAttempt(attempt, [attempt], from);
             return;
         }
-        await selectPassage(selected);
+        await selectPassage(selected, from);
     } else {
         await preserveAbandoned();
         state.isComplete = true;
@@ -1172,13 +1189,18 @@ async function restorePageFromLink() {
 }
 
 function setAttemptLink(attempt) {
-    const hash = `#typing/${attempt.passage.id}/review`;
+    const hash = `#typing/${attempt.passage.id}/review${parentQuery()}`;
     if (location.hash !== hash) history.pushState(null, '', hash);
 }
 
-async function openAttempt(attempt, selected = [attempt]) {
+function parentQuery() {
+    return passage?.kind === 'practice' && parentLink ? `?${new URLSearchParams({ from: parentLink })}` : '';
+}
+
+async function openAttempt(attempt, selected = [attempt], from = passage?.id === attempt.passage.id ? parentLink : null) {
     if (saving) return;
     await preserveAbandoned();
+    parentLink = attempt.passage.kind === 'practice' ? from : null;
     passage = attempt.passage;
     state.words = [];
     state.wordToVerse = [];

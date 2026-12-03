@@ -15,6 +15,7 @@
 .replay-caret { border-left: 2px solid var(--accent); }
 .passage-replay-word { display: inline-block; white-space: nowrap; }
 #replay-passage { margin-left: 0.75rem; }
+.back-to-parent { display: inline-block; margin-left: 0.75rem; text-decoration: none; }
 .replay-lane { padding: 1rem 0; border-bottom: 1px solid var(--text-secondary); font-size: 1.25rem; line-height: 1.8; }
 .replay-lane:last-child { border-bottom: none; }
 .replay-lane-label { font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 0.5rem; }
