@@ -923,14 +923,8 @@ async function renderHistory() {
     const body = document.createElement('tbody');
     const records = new Map(columns.slice(1).map(column => [column.key, new Set()]));
     for (const column of columns.slice(1)) {
-        let best = column.direction === 1 ? Infinity : -Infinity;
-        for (const attempt of [...history].reverse()) {
-            const value = getValue(attempt, column.key);
-            if (column.direction === 1 ? value < best : value > best) {
-                records.get(column.key).add(attempt.id);
-                best = value;
-            }
-        }
+        const best = [...history].sort((a, b) => column.direction * (getValue(a, column.key) - getValue(b, column.key)) || a.completedAt - b.completedAt)[0];
+        records.get(column.key).add(best.id);
     }
     for (const attempt of orderedHistory) {
         const row = document.createElement('tr');
@@ -969,7 +963,7 @@ async function renderHistory() {
             cell.textContent = value;
             if (records.get(columns[index].key)?.has(attempt.id)) {
                 cell.className = 'history-record';
-                cell.title = 'New personal best at the time of this attempt';
+                cell.title = 'All-time personal best';
             }
             row.append(cell);
         }
