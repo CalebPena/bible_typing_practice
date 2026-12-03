@@ -464,6 +464,7 @@ saveState = function () {
 };
 saveVerseProgress = function () {};
 recordPractice = function () {};
+updateProgress = function () {};
 recordVerseComplete = function (data, verse) {
     if (recording) recording.verses.push({ verse, ...data });
 };
@@ -980,10 +981,6 @@ async function startPractice() {
         state.statVisibility[event.target.dataset.statVisibility] = event.target.checked;
         applyStatsVisibility();
         saveState();
-    };
-    els.progressToggle.onclick = toggleProgressDisplay;
-    els.progressToggle.onkeydown = event => {
-        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleProgressDisplay(); }
     };
     els.copyContext.onclick = toggleCopyMenu;
     els.copyMenu.onclick = handleCopyMenuClick;

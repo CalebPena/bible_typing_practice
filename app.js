@@ -772,7 +772,6 @@ function applyStatsVisibility() {
         element.hidden = !state.statVisibility[element.dataset.statDisplay];
     });
     els.statsBar.hidden = !state.statVisibility.wpm && !state.statVisibility.cleanWpm && !state.statVisibility.accuracy;
-    els.progressToggle.hidden = !state.statVisibility.chapterProgress;
     els.bottomBar.hidden = !state.statVisibility.overallProgress;
     els.copyright.hidden = !state.statVisibility.bottomInfo;
     document.querySelectorAll('[data-stat-visibility]').forEach(checkbox => {
