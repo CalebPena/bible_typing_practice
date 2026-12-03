@@ -54,7 +54,7 @@ function configureReplayPractice(start, end) {
         const button = $('practice-replay');
         button.disabled = true;
         try {
-            const repeats = Math.max(1, Math.ceil(10 / selectedWords.length));
+            const repeats = Math.max(1, Math.ceil(5 / selectedWords.length));
             const text = Array.from({ length: repeats }, () => selectedWords.join(' ')).join(' ');
             const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
             const key = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
