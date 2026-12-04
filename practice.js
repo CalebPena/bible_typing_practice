@@ -1025,7 +1025,7 @@ async function renderHistory() {
         row.onkeydown = event => {
             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(event); }
         };
-        const values = [new Date(attempt.completedAt).toLocaleString() + (attempt.blindfoldMode ? ' · blindfold' : ' · normal'), attempt.result.wpm, attempt.result.cleanWpm, attempt.result.mistakes, `${(attempt.result.time / 1000).toFixed(2)}s`];
+        const values = [new Date(attempt.completedAt).toLocaleString() + (attempt.blindfoldMode ? ' · blindfold' : ''), attempt.result.wpm, attempt.result.cleanWpm, attempt.result.mistakes, `${(attempt.result.time / 1000).toFixed(2)}s`];
         for (const [index, value] of values.entries()) {
             const cell = document.createElement('td');
             cell.textContent = value;
