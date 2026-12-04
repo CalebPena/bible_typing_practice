@@ -1167,10 +1167,17 @@ async function startPractice() {
     const saved = JSON.parse(localStorage.getItem(PRACTICE_STATE_KEY) || '{}');
     blindfoldEnabled = Boolean(saved.blindfoldEnabled);
     state.blindfold = blindfoldEnabled;
-    $('blindfold-mode').checked = blindfoldEnabled;
-    $('blindfold-mode').onchange = async event => {
-        if (saving || startingPractice) { event.target.checked = blindfoldEnabled; return; }
-        const next = event.target.checked;
+    const blindfoldButton = $('blindfold-mode');
+    const updateBlindfoldButton = () => {
+        blindfoldButton.classList.toggle('active', blindfoldEnabled);
+        blindfoldButton.setAttribute('aria-pressed', String(blindfoldEnabled));
+        blindfoldButton.title = `Blindfold mode: ${blindfoldEnabled ? 'on' : 'off'}`;
+    };
+    updateBlindfoldButton();
+    blindfoldButton.onclick = async () => {
+        if (saving || startingPractice) return;
+        const next = !blindfoldEnabled;
+        blindfoldButton.disabled = true;
         try {
             const restart = !$('typing-page').hidden && !state.isComplete;
             if (restart) await preserveAbandoned();
@@ -1179,8 +1186,10 @@ async function startPractice() {
             saveState();
             if (restart) await fetchChapter();
         } catch (error) {
-            event.target.checked = blindfoldEnabled;
             console.error(error);
+        } finally {
+            updateBlindfoldButton();
+            blindfoldButton.disabled = false;
         }
     };
     attemptModeFilter = ['all', 'normal', 'blindfold'].includes(saved.attemptModeFilter) ? saved.attemptModeFilter : 'all';
