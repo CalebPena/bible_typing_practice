@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bible Type Practice</title>
-    <link rel="stylesheet" href="styles.css?v=20261203-17">
+    <link rel="stylesheet" href="styles.css?v=20261204-2">
 </head>
 <body>
     <div class="container">
@@ -12,6 +12,7 @@
             <a href="index.html" id="home-link" class="logo" aria-label="Bible Type home">bible<span class="accent">type</span></a>
             <div class="header-controls">
                 <span class="version-label">ESV</span>
+                <label class="blindfold-toggle"><input id="blindfold-mode" type="checkbox"> blindfold</label>
                 <div class="separator"></div>
                 <a href="#practice-history" class="control-btn" aria-label="View passage stats">
                     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:block">
@@ -88,6 +89,7 @@
         <p id="practice-message" role="status"></p>
         </dialog>
         <label class="home-filter"><input id="hide-practices" type="checkbox"> hide practices</label>
+        <label class="mode-filter">attempts <select id="home-mode-filter"><option value="all">all modes</option><option value="normal">normal only</option><option value="blindfold">blindfold only</option></select></label>
         <div id="recent-passages" class="passage-grid" aria-label="Recent passages"></div>
         </div>
         <div id="typing-page" hidden>
@@ -182,6 +184,7 @@
             <div class="attempt-history-heading">
                 <h2>previous attempts</h2>
                 <div class="attempt-selection-controls">
+                    <label class="mode-filter">mode <select id="history-mode-filter"><option value="all">all modes</option><option value="normal">normal only</option><option value="blindfold">blindfold only</option></select></label>
                     <button id="select-last-ten" class="attempt-select-btn">last 10</button>
                     <button id="select-today" class="attempt-select-btn">today</button>
                     <button id="select-all-attempts" class="attempt-select-btn">all</button>
@@ -194,6 +197,6 @@
     </div>
 
     <script src="app.js?v=20261203-3"></script>
-    <script src="practice.js?v=20261204-1"></script>
+    <script src="practice.js?v=20261204-2"></script>
 </body>
 </html>

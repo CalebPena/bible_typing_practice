@@ -8,6 +8,40 @@ let recentPassages = [];
 let hidePractices = false;
 let parentLink = null;
 let startingPractice = false;
+let blindfoldEnabled = false;
+let attemptModeFilter = 'all';
+
+function matchesAttemptMode(attempt) {
+    return attemptModeFilter === 'all' || Boolean(attempt.blindfoldMode) === (attemptModeFilter === 'blindfold');
+}
+
+function renderBlindfoldWords() {
+    els.words.replaceChildren();
+    for (let index = 0; index <= Math.min(state.currentWordIndex, state.words.length - 1); index++) {
+        const word = document.createElement('span');
+        word.className = 'word';
+        word.dataset.index = index;
+        const value = index === state.currentWordIndex ? state.inputValue : state.typedWords[index] || '';
+        for (let letterIndex = 0; letterIndex < value.length; letterIndex++) {
+            const letter = document.createElement('span');
+            const error = state.errorPositions.findLast(error => error.wordIndex === index && error.letterIndex === letterIndex);
+            letter.className = 'letter ' + (error ? error.errorType : value[letterIndex] === state.words[index][letterIndex] ? 'correct' : 'incorrect');
+            letter.textContent = value[letterIndex];
+            word.append(letter);
+        }
+        if (index === state.currentWordIndex) {
+            const caret = document.createElement('span');
+            caret.className = 'cursor';
+            word.append(caret);
+        }
+        els.words.append(word);
+    }
+    scrollToCurrentLine();
+}
+const originalRenderWords = renderWords;
+const originalRenderCurrentWord = renderCurrentWord;
+renderWords = function () { return state.blindfold ? renderBlindfoldWords() : originalRenderWords(); };
+renderCurrentWord = function () { return state.blindfold ? renderBlindfoldWords() : originalRenderCurrentWord(); };
 let wordTimings = {};
 let attemptErrors = [];
 let wordTraces = {};
@@ -419,6 +453,7 @@ function analyzeRecording(attempt, endTime = null) {
 
 function showPersonalBest(attempt, attempts) {
     const previous = attempts.filter(item => item.passage.id === attempt.passage.id && item.id !== attempt.id
+        && Boolean(item.blindfoldMode) === Boolean(attempt.blindfoldMode)
         && item.status === 'completed' && item.completedAt <= attempt.completedAt)
         .map(item => analyzeRecording(item).result);
     const result = analyzeRecording(attempt).result;
@@ -636,7 +671,7 @@ function databaseRequest(storeName, mode, action) {
 saveState = function () {
     localStorage.setItem(PRACTICE_STATE_KEY, JSON.stringify({
         theme: state.theme, statVisibility: state.statVisibility,
-        progressDisplayMode: state.progressDisplayMode, passage, hidePractices
+        progressDisplayMode: state.progressDisplayMode, passage, hidePractices, blindfoldEnabled, attemptModeFilter
     }));
 };
 saveVerseProgress = function () {};
@@ -660,6 +695,7 @@ function capture(type, event = null) {
     if (!recording) {
         recording = {
             id: crypto.randomUUID(), schemaVersion: 3, passage: structuredClone(passage),
+            blindfoldMode: Boolean(state.blindfold),
             startedAt: Date.now(), origin: performance.now(), events: [], verses: [],
             environment: { userAgent: navigator.userAgent, timeOrigin: performance.timeOrigin }
         };
@@ -834,6 +870,7 @@ fetchChapter = async function () {
     await preserveAbandoned();
     clearIdleTimer();
     wordTimings = {};
+    state.blindfold = blindfoldEnabled;
     reviewResult = null;
     for (const element of [els.wpm, els.cleanWpm, $('timer')]) element.classList.remove('personal-best-stat');
     aggregateWordStats = null;
@@ -876,8 +913,11 @@ nextChapter = function () {
 
 updateLocation = function () {
     if (!passage) return;
-    els.currentLocation.textContent = passage.label;
     const isPractice = passage.kind === 'practice';
+    const blindfold = state.isComplete && replayAttempts.length
+        ? replayAttempts.every(attempt => attempt.blindfoldMode) : state.blindfold;
+    els.currentLocation.textContent = isPractice && blindfold && !state.isComplete
+        ? 'practice · blindfold' : passage.label + (blindfold ? ' · blindfold' : '');
     document.querySelector('.version-label').textContent = isPractice ? 'practice' : 'ESV';
     els.openBible.hidden = isPractice;
     els.copyContext.hidden = isPractice;
@@ -886,14 +926,15 @@ updateLocation = function () {
 
 async function renderHistory() {
     const attempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
-    const completed = attempts.filter(attempt => attempt.status === 'completed')
+    const allCompleted = attempts.filter(attempt => attempt.status === 'completed')
         .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
-    completedAttempts = completed;
+    completedAttempts = allCompleted;
+    const completed = allCompleted.filter(matchesAttemptMode);
     const statsLink = document.querySelector('.header-controls a[href="#practice-history"]');
     statsLink.setAttribute('aria-label', 'View latest attempt');
     statsLink.title = completed.some(attempt => attempt.passage.id === passage?.id) ? 'View latest attempt' : 'No completed attempts yet';
     renderRecent(completed);
-    els.overallProgress.textContent = completed.length;
+    els.overallProgress.textContent = allCompleted.length;
     const history = completed.filter(attempt => attempt.passage.id === passage?.id).sort((a, b) => b.completedAt - a.completedAt);
     $('attempt-bests').textContent = history.length
         ? `best ${Math.max(...history.map(attempt => attempt.result.wpm))} wpm · best ${Math.max(...history.map(attempt => attempt.result.cleanWpm))} cwpm · fastest ${(Math.min(...history.map(attempt => attempt.result.time)) / 1000).toFixed(2)}s`
@@ -984,7 +1025,7 @@ async function renderHistory() {
         row.onkeydown = event => {
             if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(event); }
         };
-        const values = [new Date(attempt.completedAt).toLocaleString(), attempt.result.wpm, attempt.result.cleanWpm, attempt.result.mistakes, `${(attempt.result.time / 1000).toFixed(2)}s`];
+        const values = [new Date(attempt.completedAt).toLocaleString() + (attempt.blindfoldMode ? ' · blindfold' : ' · normal'), attempt.result.wpm, attempt.result.cleanWpm, attempt.result.mistakes, `${(attempt.result.time / 1000).toFixed(2)}s`];
         for (const [index, value] of values.entries()) {
             const cell = document.createElement('td');
             cell.textContent = value;
@@ -1006,6 +1047,7 @@ async function renderRecent(completed) {
             .filter(attempt => attempt.status === 'completed')
             .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
     }
+    completed = completed.filter(matchesAttemptMode);
     const container = $('recent-passages');
     container.replaceChildren();
     const visiblePassages = recentPassages.filter(item => !hidePractices || item.kind !== 'practice');
@@ -1123,6 +1165,35 @@ async function startPractice() {
         request.onerror = () => reject(request.error);
     });
     const saved = JSON.parse(localStorage.getItem(PRACTICE_STATE_KEY) || '{}');
+    blindfoldEnabled = Boolean(saved.blindfoldEnabled);
+    state.blindfold = blindfoldEnabled;
+    $('blindfold-mode').checked = blindfoldEnabled;
+    $('blindfold-mode').onchange = async event => {
+        if (saving || startingPractice) { event.target.checked = blindfoldEnabled; return; }
+        const next = event.target.checked;
+        try {
+            const restart = !$('typing-page').hidden && !state.isComplete;
+            if (restart) await preserveAbandoned();
+            blindfoldEnabled = next;
+            state.blindfold = next;
+            saveState();
+            if (restart) await fetchChapter();
+        } catch (error) {
+            event.target.checked = blindfoldEnabled;
+            console.error(error);
+        }
+    };
+    attemptModeFilter = ['all', 'normal', 'blindfold'].includes(saved.attemptModeFilter) ? saved.attemptModeFilter : 'all';
+    for (const id of ['home-mode-filter', 'history-mode-filter']) {
+        $(id).value = attemptModeFilter;
+        $(id).onchange = async event => {
+            attemptModeFilter = event.target.value;
+            $('home-mode-filter').value = attemptModeFilter;
+            $('history-mode-filter').value = attemptModeFilter;
+            saveState();
+            await renderHistory();
+        };
+    }
     hidePractices = Boolean(saved.hidePractices);
     $('hide-practices').checked = hidePractices;
     $('hide-practices').onchange = event => {
@@ -1198,7 +1269,7 @@ async function startPractice() {
     els.nextChapter.onclick = nextChapter;
     document.querySelector('.header-controls a[href="#practice-history"]').onclick = event => {
         event.preventDefault();
-        const latest = completedAttempts.filter(attempt => attempt.passage.id === passage?.id)
+        const latest = completedAttempts.filter(attempt => attempt.passage.id === passage?.id && matchesAttemptMode(attempt))
             .sort((a, b) => b.completedAt - a.completedAt)[0];
         if (latest) openAttempt(latest).catch(console.error);
     };
@@ -1349,7 +1420,7 @@ async function restorePageFromLink() {
     if (selected) {
         const attempts = parts[2] === 'review' || parts[2] === 'attempt'
             ? await databaseRequest('attempts', 'readonly', store => store.getAll()) : [];
-        const attempt = attempts.filter(attempt => attempt.passage.id === selected.id && attempt.status === 'completed')
+        const attempt = attempts.filter(attempt => attempt.passage.id === selected.id && attempt.status === 'completed' && matchesAttemptMode(attempt))
             .sort((a, b) => b.completedAt - a.completedAt)[0];
         if (attempt && attempt.passage.id === selected.id && attempt.status === 'completed') {
             await openAttempt(attempt, [attempt], from);
