@@ -332,7 +332,8 @@ function analyzeRecording(attempt, endTime = null) {
     let total = 0;
     let correct = 0;
     for (const event of events) {
-        if (start === null && event.type === 'input-before' && event.value?.length) start = event.time;
+        if (start === null && ((event.type === 'input-before' && event.value?.length)
+            || (event.type === 'keydown' && event.key === ' '))) start = event.time;
         if (start !== null && previous) {
             const elapsed = Math.max(0, event.time - Math.max(start, previous.time));
             const index = previous.state.wordIndex;
@@ -372,15 +373,28 @@ function analyzeRecording(attempt, endTime = null) {
         }
         if (event.type === 'keydown') {
             keyBefore = event;
+            if ((attempt.schemaVersion || 1) < 3 && event.key === ' ' && event.state.inputValue.length < (words[event.state.wordIndex]?.length || 0)) {
+                const id = `early-space-${event.sequence}`;
+                errors.set(id, { id, wordIndex: event.state.wordIndex, letterIndex: event.state.inputValue.length,
+                    expectedChar: words[event.state.wordIndex][event.state.inputValue.length], typedChar: ' ', errorType: 'too-early', time: event.time });
+                addTrace(event.state.wordIndex, { char: '␣', errorType: 'too-early' });
+            }
             if (event.key === 'Backspace') {
                 const index = !event.state.inputValue && event.state.wordIndex > 0 ? event.state.wordIndex - 1 : event.state.wordIndex;
                 addTrace(index, { char: '⌫', backspace: true, description: event.ctrlKey || event.metaKey ? 'Delete word' : 'Backspace' });
             }
         }
         if ((event.type === 'keydown-after' || event.type === 'complete') && keyBefore) {
-            if (keyBefore.key === ' ' && event.state.wordIndex > keyBefore.state.wordIndex) { total++; correct++; }
+            if (keyBefore.key === ' ') {
+                const early = keyBefore.state.inputValue.length < (words[keyBefore.state.wordIndex]?.length || 0);
+                if (early || event.state.wordIndex > keyBefore.state.wordIndex) {
+                    total++;
+                    if (!early) correct++;
+                }
+            }
             keyBefore = null;
         }
+        if (event.type === 'early-space') addTrace(event.state.wordIndex, { char: '␣', errorType: 'too-early' });
         previous = event;
     }
     const last = events[events.length - 1];
@@ -645,7 +659,7 @@ function capture(type, event = null) {
     if (!passage || state.words.length === 0 || state.isComplete) return;
     if (!recording) {
         recording = {
-            id: crypto.randomUUID(), schemaVersion: 2, passage: structuredClone(passage),
+            id: crypto.randomUUID(), schemaVersion: 3, passage: structuredClone(passage),
             startedAt: Date.now(), origin: performance.now(), events: [], verses: [],
             environment: { userAgent: navigator.userAgent, timeOrigin: performance.timeOrigin }
         };
@@ -688,6 +702,17 @@ handleKeyDown = function (event) {
     }
     if (event.key !== ' ') return;
     event.preventDefault();
+    const isEarlySpace = state.inputValue.length < state.words[state.currentWordIndex].length;
+    if (isEarlySpace) {
+        const now = Date.now();
+        startCorrectionTimer({ wordIndex: state.currentWordIndex, letterIndex: state.inputValue.length,
+            expectedChar: state.words[state.currentWordIndex][state.inputValue.length], typedChar: ' ', errorType: 'too-early' }, now);
+        state.errorCounts['too-early']++;
+        state.totalKeystrokes++;
+        state.verseKeystrokes++;
+        capture('early-space', event);
+        renderCurrentWord();
+    }
     if (!state.inputValue) return;
     const isLastWord = state.currentWordIndex === state.words.length - 1;
     if (isLastWord) {
@@ -704,10 +729,12 @@ handleKeyDown = function (event) {
     }
     $('typing-message').textContent = '';
     const now = Date.now();
-    state.totalKeystrokes++;
-    state.correctKeystrokes++;
-    state.verseKeystrokes++;
-    state.verseCorrectKeystrokes++;
+    if (!isEarlySpace) {
+        state.totalKeystrokes++;
+        state.correctKeystrokes++;
+        state.verseKeystrokes++;
+        state.verseCorrectKeystrokes++;
+    }
     if (state.lastKeyTime) {
         const elapsed = now - state.lastKeyTime;
         state.charTiming[' '] ||= { totalTime: 0, count: 0 };
@@ -1184,6 +1211,13 @@ async function startPractice() {
     els.hiddenInput.addEventListener('input', event => {
         if (!state.words.length) { els.hiddenInput.value = ''; return; }
         capture('input-before', event);
+        const index = state.inputValue.length;
+        if (event.target.value.length === index + 1 && event.target.value.startsWith(state.inputValue)
+            && event.target.value[index] === state.words[state.currentWordIndex][index]) {
+            const earlySpaces = state.errorPositions.filter(error => error.wordIndex === state.currentWordIndex
+                && error.letterIndex === index && error.typedChar === ' ' && error.errorType === 'too-early');
+            if (earlySpaces.length) correctErrorsInRange(state.currentWordIndex, index, index + 1, Date.now());
+        }
         handleInput(event);
         capture('input-after', event);
     });
