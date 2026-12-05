@@ -341,7 +341,10 @@ updateStats = function () {
 const originalApplyStatsVisibility = applyStatsVisibility;
 applyStatsVisibility = function () {
     originalApplyStatsVisibility();
-    els.statsBar.hidden = !['wpm', 'cleanWpm', 'accuracy', 'timer'].some(key => state.statVisibility[key]);
+    if (reviewResult) {
+        document.querySelectorAll('[data-stat-display]').forEach(element => { element.hidden = false; });
+    }
+    els.statsBar.hidden = !reviewResult && !['wpm', 'cleanWpm', 'accuracy', 'timer'].some(key => state.statVisibility[key]);
 };
 const ERROR_COLORS = {
     'wrong-shift': '#e5a00d', 'wrong-case': '#e55de5', 'too-early': '#5de5e5',
@@ -655,6 +658,7 @@ function renderReview() {
     els.typingArea.hidden = true;
     $('practice-results').hidden = false;
     $('practice-history').hidden = false;
+    applyStatsVisibility();
     els.hiddenInput.blur();
 }
 
@@ -872,6 +876,7 @@ fetchChapter = async function () {
     wordTimings = {};
     state.blindfold = blindfoldEnabled;
     reviewResult = null;
+    applyStatsVisibility();
     for (const element of [els.wpm, els.cleanWpm, $('timer')]) element.classList.remove('personal-best-stat');
     aggregateWordStats = null;
     replayAttempt = null;
