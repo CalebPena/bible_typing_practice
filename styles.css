@@ -41,13 +41,19 @@
 .speed-gradient { width: 140px; height: 6px; border-radius: 3px; background: linear-gradient(to right, hsl(0 65% 58%), hsl(60 65% 58%), hsl(120 65% 58%)); }
 .practice-results .modal-stats { justify-content: flex-start; }
 .practice-results .next-btn { margin-top: 1rem; }
-.home-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; }
+.home-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; }
 .home-heading h1 { font-size: 1.25rem; font-weight: normal; }
+.home-actions { display: flex; align-items: center; gap: 0.75rem; }
+.home-filter-toggle { display: flex; align-items: center; gap: 0.4rem; padding: 0.7rem 0.8rem; border: 1px solid var(--text-secondary); border-radius: 4px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 0.8rem; cursor: pointer; anchor-name: --home-filter-toggle; }
+.home-filter-toggle svg { width: 1rem; height: 1rem; }
+.home-filter-toggle:hover, .home-filter-toggle:has(+ :popover-open), .home-filters:has(input:checked, option:not([value="all"]):checked) .home-filter-toggle { color: var(--accent); border-color: var(--accent); }
+.home-filter-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.home-filter-menu { position: fixed; position-anchor: --home-filter-toggle; inset: auto; top: anchor(bottom); right: anchor(right); margin: 0.5rem 0 0; padding: 1rem; width: min(260px, calc(100vw - 2rem)); border: 1px solid var(--text-secondary); border-radius: 6px; background: var(--bg-secondary); color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); }
+.home-filter-menu .mode-filter { justify-content: space-between; gap: 1rem; }
 .home-filter { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 1rem; color: var(--text-secondary); font-size: 0.8rem; cursor: pointer; }
 .home-filter input { accent-color: var(--accent); }
 .control-btn .icon.blindfold-icon { display: block; }
 .mode-filter { display: flex; align-items: center; gap: 0.5rem; color: var(--text-secondary); font-size: 0.75rem; }
-#home-page > .mode-filter { margin-bottom: 1rem; }
 .mode-filter select { background: var(--bg-secondary); color: var(--text); border: 1px solid var(--text-secondary); border-radius: 4px; padding: 0.4rem; font: inherit; }
 .attempt-history-heading { flex-wrap: wrap; }
 .attempt-selection-controls { flex-wrap: wrap; }

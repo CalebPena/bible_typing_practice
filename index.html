@@ -76,7 +76,19 @@
         <div id="home-page">
         <div class="home-heading">
             <h1>your passages</h1>
-            <button id="create-passage" class="next-btn" aria-haspopup="dialog" aria-controls="create-passage-dialog">+ create new</button>
+            <div class="home-actions">
+                <div class="home-filters">
+                    <button id="home-filter-toggle" class="home-filter-toggle" type="button" popovertarget="home-filter-menu" aria-label="Filter passages">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"></path></svg>
+                        filters
+                    </button>
+                    <div id="home-filter-menu" class="home-filter-menu" popover>
+                        <label class="home-filter"><input id="hide-practices" type="checkbox"> hide practices</label>
+                        <label class="mode-filter">attempts <select id="home-mode-filter"><option value="all">all modes</option><option value="normal">normal only</option><option value="blindfold">blindfold only</option></select></label>
+                    </div>
+                </div>
+                <button id="create-passage" class="next-btn" aria-haspopup="dialog" aria-controls="create-passage-dialog">+ create new</button>
+            </div>
         </div>
         <dialog id="create-passage-dialog" class="create-passage-dialog" aria-labelledby="create-passage-title">
         <h2 id="create-passage-title">create new passage</h2>
@@ -92,8 +104,6 @@
         </form>
         <p id="practice-message" role="status"></p>
         </dialog>
-        <label class="home-filter"><input id="hide-practices" type="checkbox"> hide practices</label>
-        <label class="mode-filter">attempts <select id="home-mode-filter"><option value="all">all modes</option><option value="normal">normal only</option><option value="blindfold">blindfold only</option></select></label>
         <div id="recent-passages" class="passage-grid" aria-label="Recent passages"></div>
         </div>
         <div id="typing-page" hidden>
