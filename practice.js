@@ -1119,9 +1119,7 @@ async function renderRecent(completed) {
         star.onclick = async () => {
             star.disabled = true;
             try {
-                const updated = { ...recent, favorite: !recent.favorite };
-                await databaseRequest('passages', 'readwrite', store => store.put(updated));
-                recentPassages = recentPassages.map(item => item.id === recent.id ? updated : item);
+                await togglePassageFavorite(recent);
                 renderRecent(completed);
             } catch (error) {
                 $('practice-message').textContent = 'Could not save this favorite. Try again.';
@@ -1132,6 +1130,23 @@ async function renderRecent(completed) {
         card.append(open, star);
         container.append(card);
     }
+}
+
+function updateFavoriteButton() {
+    const favorite = Boolean(recentPassages.find(item => item.id === passage?.id)?.favorite);
+    const button = $('favorite-passage');
+    button.classList.toggle('active', favorite);
+    button.querySelector('svg').setAttribute('fill', favorite ? 'currentColor' : 'none');
+    button.setAttribute('aria-pressed', String(favorite));
+    button.setAttribute('aria-label', favorite ? 'Unstar passage' : 'Star passage');
+    button.title = favorite ? 'Unstar passage' : 'Star passage';
+}
+
+async function togglePassageFavorite(selected) {
+    const updated = { ...selected, favorite: !selected.favorite };
+    await databaseRequest('passages', 'readwrite', store => store.put(updated));
+    recentPassages = recentPassages.map(item => item.id === selected.id ? updated : item);
+    updateFavoriteButton();
 }
 
 async function selectPassage(selected, from = null) {
@@ -1209,6 +1224,21 @@ async function startPractice() {
         };
     }
     hidePractices = Boolean(saved.hidePractices);
+    $('favorite-passage').onclick = async () => {
+        const selected = recentPassages.find(item => item.id === passage?.id);
+        if (!selected) return;
+        const button = $('favorite-passage');
+        button.disabled = true;
+        try {
+            await togglePassageFavorite(selected);
+            renderRecent();
+        } catch (error) {
+            $('typing-message').textContent = 'Could not save this favorite. Try again.';
+            console.error(error);
+        } finally {
+            button.disabled = false;
+        }
+    };
     $('hide-practices').checked = hidePractices;
     $('hide-practices').onchange = event => {
         hidePractices = event.target.checked;
@@ -1401,6 +1431,8 @@ async function startPractice() {
 
 function showPage(typing, updateLink = true) {
     stopWordReplay();
+    $('favorite-passage').hidden = !typing;
+    updateFavoriteButton();
     if (!typing) $('practice-results').hidden = true;
     document.querySelector('.header-controls a[href="#practice-history"]').hidden = !typing;
     document.querySelector('.stats-visibility-control').hidden = !typing;
