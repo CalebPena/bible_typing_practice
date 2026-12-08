@@ -10,6 +10,57 @@ let parentLink = null;
 let startingPractice = false;
 let blindfoldEnabled = false;
 let attemptModeFilter = 'all';
+let raceAttempt = null;
+
+function updateRaceCaret() {
+    const caret = $('race-caret');
+    caret.hidden = true;
+    if (!state.statVisibility.raceCaret || state.isComplete || !recording || $('typing-page').hidden) return;
+    const start = recording.events.find(event => (event.type === 'input-before' && event.value?.length)
+        || (event.type === 'keydown' && event.key === ' '));
+    if (!start) return;
+    const elapsed = performance.now() - recording.origin - start.time;
+    let wordIndex = 0;
+    let letterIndex = 0;
+    if (raceAttempt) {
+        const events = raceAttempt.events;
+        const raceStart = events.find(event => (event.type === 'input-before' && event.value?.length)
+            || (event.type === 'keydown' && event.key === ' '));
+        if (!raceStart) return;
+        const target = raceStart.time + elapsed;
+        let low = 0;
+        let high = events.length - 1;
+        while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            if (events[middle].time <= target) low = middle;
+            else high = middle - 1;
+        }
+        wordIndex = events[low].state.wordIndex;
+        letterIndex = events[low].state.inputValue.length;
+    } else {
+        let chars = Math.floor(elapsed * 60 * 5 / 60000);
+        while (wordIndex < state.words.length && chars > state.words[wordIndex].length) {
+            chars -= state.words[wordIndex].length + 1;
+            wordIndex++;
+        }
+        letterIndex = chars;
+    }
+    const finished = wordIndex >= state.words.length;
+    if (finished) { wordIndex = state.words.length - 1; letterIndex = state.words[wordIndex].length; }
+    const word = els.words.querySelector(`[data-index="${wordIndex}"]`);
+    if (!word) return;
+    const letters = word.querySelectorAll('.letter');
+    // Blindfold mode never creates future text just to position the race caret.
+    if (state.blindfold && letterIndex > letters.length) return;
+    const letter = letters[letterIndex] || letters[letters.length - 1];
+    const bounds = (letter || word).getBoundingClientRect();
+    const wrapper = caret.parentElement.getBoundingClientRect();
+    caret.style.left = `${(letters[letterIndex] ? bounds.left : bounds.right) - wrapper.left}px`;
+    caret.style.top = `${bounds.top - wrapper.top}px`;
+    caret.style.height = `${letter ? bounds.height : 28}px`;
+    caret.title = raceAttempt ? `Race: ${raceAttempt.result.wpm} WPM personal best` : 'Race: 60 WPM';
+    caret.hidden = false;
+}
 
 function matchesAttemptMode(attempt) {
     return attemptModeFilter === 'all' || Boolean(attempt.blindfoldMode) === (attemptModeFilter === 'blindfold');
@@ -40,8 +91,16 @@ function renderBlindfoldWords() {
 }
 const originalRenderWords = renderWords;
 const originalRenderCurrentWord = renderCurrentWord;
-renderWords = function () { return state.blindfold ? renderBlindfoldWords() : originalRenderWords(); };
-renderCurrentWord = function () { return state.blindfold ? renderBlindfoldWords() : originalRenderCurrentWord(); };
+renderWords = function () {
+    if (state.blindfold) renderBlindfoldWords();
+    else originalRenderWords();
+    updateRaceCaret();
+};
+renderCurrentWord = function () {
+    if (state.blindfold) renderBlindfoldWords();
+    else originalRenderCurrentWord();
+    updateRaceCaret();
+};
 let wordTimings = {};
 let attemptErrors = [];
 let wordTraces = {};
@@ -330,6 +389,7 @@ function replayWord(wordIndex, wholePassage = false) {
 }
 const originalUpdateStats = updateStats;
 updateStats = function () {
+    updateRaceCaret();
     const result = reviewResult || passageMetrics();
     $('timer').textContent = Math.floor(result.time / 1000);
     if (!reviewResult) return originalUpdateStats();
@@ -341,6 +401,7 @@ updateStats = function () {
 const originalApplyStatsVisibility = applyStatsVisibility;
 applyStatsVisibility = function () {
     originalApplyStatsVisibility();
+    updateRaceCaret();
     els.statsBar.hidden = !['wpm', 'cleanWpm', 'accuracy', 'timer'].some(key => state.statVisibility[key]);
 };
 const ERROR_COLORS = {
@@ -870,6 +931,8 @@ fetchChapter = async function () {
     await preserveAbandoned();
     clearIdleTimer();
     wordTimings = {};
+    raceAttempt = null;
+    $('race-caret').hidden = true;
     state.blindfold = blindfoldEnabled;
     reviewResult = null;
     for (const element of [els.wpm, els.cleanWpm, $('timer')]) element.classList.remove('personal-best-stat');
@@ -929,6 +992,11 @@ async function renderHistory() {
     const allCompleted = attempts.filter(attempt => attempt.status === 'completed')
         .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
     completedAttempts = allCompleted;
+    if (!state.isComplete) {
+        raceAttempt = allCompleted.filter(attempt => attempt.passage.id === passage?.id
+            && Boolean(attempt.blindfoldMode) === Boolean(state.blindfold))
+            .sort((a, b) => b.result.wpm - a.result.wpm || a.result.time - b.result.time)[0] || null;
+    }
     const completed = allCompleted.filter(matchesAttemptMode);
     const statsLink = document.querySelector('.header-controls a[href="#practice-history"]');
     statsLink.setAttribute('aria-label', 'View latest attempt');
@@ -1212,6 +1280,7 @@ async function startPractice() {
     };
     state.theme = saved.theme || 'dark';
     state.statVisibility.timer = false;
+    state.statVisibility.raceCaret = false;
     Object.assign(state.statVisibility, saved.statVisibility);
     state.progressDisplayMode = saved.progressDisplayMode || 'verses';
     applyTheme();

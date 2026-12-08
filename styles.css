@@ -479,6 +479,8 @@ header {
     transition: filter 0.15s, opacity 0.15s;
 }
 
+.race-caret { position: absolute; width: 2px; background: #5de5e5; box-shadow: 0 0 5px #5de5e580; pointer-events: none; z-index: 2; transition: left 0.08s linear, top 0.08s linear; }
+
 .words {
     font-size: 1.5rem;
     line-height: 3rem;
