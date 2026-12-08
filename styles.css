@@ -101,13 +101,16 @@
 .practice-controls input { width: 6rem; }
 #practice-message, #save-status { color: var(--accent); font-size: 0.8rem; margin-bottom: 1rem; }
 .practice-history { margin: 2rem 0; font-size: 0.8rem; }
-.daily-practice { margin: 2rem 0; font-size: 0.8rem; }
-.daily-practice h2 { font-size: 1rem; font-weight: normal; margin-bottom: 0.5rem; }
+.daily-practice { margin: 2rem 0; font-size: 0.875rem; }
+.daily-practice h2 { color: var(--accent); font-size: 1rem; font-weight: normal; margin-bottom: 1rem; }
 .daily-practice p { color: var(--text-secondary); font-size: 0.75rem; margin-bottom: 1rem; }
 .daily-practice-scroll { overflow-x: auto; }
 .daily-practice table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
-.daily-practice th, .daily-practice td { padding: 0.75rem 0.6rem; border-bottom: 1px solid var(--bg-secondary); }
-.daily-practice th { color: var(--text-secondary); font-weight: normal; }
+.daily-practice th, .daily-practice td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--bg-secondary); }
+.daily-practice th { color: var(--text-secondary); font-weight: normal; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.daily-practice td { color: var(--text); }
+.daily-practice tbody tr:hover td { background: var(--bg-secondary); }
+.daily-practice td:nth-child(n+2) { color: var(--accent); font-weight: 500; font-variant-numeric: tabular-nums; }
 .practice-history h2 { font-size: 1rem; font-weight: normal; color: var(--text-secondary); margin-bottom: 1rem; }
 #passage-summary { margin-bottom: 1rem; }
 #attempt-history { overflow-x: auto; }
