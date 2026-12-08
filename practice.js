@@ -1179,14 +1179,18 @@ function renderDailyPractice(attempts) {
     for (const attempt of [...attempts].sort((a, b) => a.completedAt - b.completedAt)) {
         const date = new Date(attempt.completedAt);
         const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        if (!days.has(key)) days.set(key, { date, time: 0, count: 0, practice: 0, characters: 0, accuracyTotal: 0 });
+        if (!days.has(key)) days.set(key, { date, time: 0, count: 0, practice: 0, characters: 0, attemptTime: 0, attemptCharacters: 0, accuracyTotal: 0 });
         const day = days.get(key);
         const time = attempt.result.time;
         day.time += time;
         if (attempt.passage.kind === 'practice') day.practice++;
-        else day.count++;
+        else {
+            day.count++;
+            day.attemptTime += time;
+            day.attemptCharacters += attempt.characters;
+            day.accuracyTotal += attempt.result.accuracy * time;
+        }
         day.characters += attempt.characters;
-        day.accuracyTotal += attempt.result.accuracy * time;
     }
     const body = $('daily-practice-body');
     body.replaceChildren();
@@ -1202,14 +1206,15 @@ function renderDailyPractice(attempts) {
         const values = [
             day.date.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }),
             `${Math.floor(seconds / 60)}m ${seconds % 60}s`,
-            day.time > 0 ? Math.round(day.characters * 12000 / day.time) : 0,
-            day.time > 0 ? `${Math.round(day.accuracyTotal / day.time)}%` : '—',
+            day.attemptTime > 0 ? Math.round(day.attemptCharacters * 12000 / day.attemptTime) : '—',
+            day.attemptTime > 0 ? `${Math.round(day.accuracyTotal / day.attemptTime)}%` : '—',
             day.characters.toLocaleString(), day.count.toLocaleString(), day.practice.toLocaleString()
         ];
         const row = body.insertRow();
         for (const value of values) row.insertCell().textContent = value;
         row.cells[1].title = 'Total typing time from completed attempts';
-        row.cells[3].title = 'Time-weighted average accuracy';
+        row.cells[2].title = 'WPM from completed passage attempts only';
+        row.cells[3].title = 'Time-weighted accuracy from completed passage attempts only';
         row.cells[5].title = 'Completed passage attempts';
         row.cells[6].title = 'Completed word-practice sessions';
     }
