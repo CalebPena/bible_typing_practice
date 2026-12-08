@@ -523,18 +523,19 @@ function renderReview() {
         const time = wordTimings[index] || 0;
         return aggregateWordStats?.[index]?.average ?? (time > 0 ? word.length * 12000 / time : 0);
     });
-    const slowest = Math.min(...speeds);
-    const fastest = Math.max(...speeds);
+    const baselineWpm = reviewResult?.wpm || 0;
+    const colorCeiling = baselineWpm > 0 ? baselineWpm * 2 : Math.max(...speeds);
+    const slowest = Math.min(Math.min(...speeds), colorCeiling);
+    const fastest = Math.min(Math.max(...speeds), colorCeiling);
     const verse = $('review-verse');
     verse.replaceChildren();
     state.words.forEach((word, wordIndex) => {
         const element = document.createElement('span');
         element.className = 'review-word';
-        const ratio = fastest === slowest ? 0.5 : (speeds[wordIndex] - slowest) / (fastest - slowest);
+        const ratio = fastest === slowest ? 1 : Math.min(1, Math.max(0, (speeds[wordIndex] - slowest) / (fastest - slowest)));
         element.style.color = `hsl(${ratio * 120} 65% 58%)`;
         const wordErrors = attemptErrors.filter(error => error.wordIndex === wordIndex);
-        const averageSpeed = speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length;
-        const difference = averageSpeed > 0 ? Math.round((speeds[wordIndex] / averageSpeed - 1) * 100) : 0;
+        const difference = baselineWpm > 0 ? Math.round((speeds[wordIndex] / baselineWpm - 1) * 100) : 0;
         element.tabIndex = 0;
         if (replayAttempts.length) {
             element.onpointerdown = event => {
