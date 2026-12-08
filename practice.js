@@ -935,6 +935,7 @@ async function renderHistory() {
     const allCompleted = attempts.filter(attempt => attempt.status === 'completed')
         .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
     completedAttempts = allCompleted;
+    renderDailyPractice(allCompleted);
     const completed = allCompleted.filter(matchesAttemptMode);
     const statsLink = document.querySelector('.header-controls a[href="#practice-history"]');
     statsLink.setAttribute('aria-label', 'View latest attempt');
@@ -1133,6 +1134,46 @@ async function renderRecent(completed) {
     }
 }
 
+function renderDailyPractice(attempts) {
+    const days = new Map();
+    for (const attempt of [...attempts].sort((a, b) => a.completedAt - b.completedAt)) {
+        const date = new Date(attempt.completedAt);
+        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        if (!days.has(key)) days.set(key, { date, time: 0, count: 0, characters: 0, accuracyTotal: 0, first: attempt.passage.label, last: attempt.passage.label });
+        const day = days.get(key);
+        const time = attempt.result.time;
+        day.time += time;
+        day.count++;
+        day.characters += attempt.passage.verses.flatMap(verse => verse.text.trim().split(/\s+/)).join(' ').length;
+        day.accuracyTotal += attempt.result.accuracy * time;
+        day.last = attempt.passage.label;
+    }
+    const body = $('daily-practice-body');
+    body.replaceChildren();
+    if (!days.size) {
+        const row = body.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 8;
+        cell.textContent = 'Complete a passage to see your daily practice.';
+        return;
+    }
+    for (const [, day] of [...days].sort(([a], [b]) => b.localeCompare(a))) {
+        const seconds = Math.floor(day.time / 1000);
+        const values = [
+            day.date.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }),
+            `${Math.floor(seconds / 60)}m ${seconds % 60}s`,
+            day.count.toLocaleString(),
+            day.time > 0 ? Math.round(day.characters * 12000 / day.time) : 0,
+            day.time > 0 ? `${Math.round(day.accuracyTotal / day.time)}%` : '—',
+            day.characters.toLocaleString(), day.first, day.last
+        ];
+        const row = body.insertRow();
+        for (const value of values) row.insertCell().textContent = value;
+        row.cells[1].title = 'Total typing time from completed attempts';
+        row.cells[4].title = 'Time-weighted average accuracy';
+    }
+}
+
 function updateFavoriteButton() {
     const favorite = Boolean(recentPassages.find(item => item.id === passage?.id)?.favorite);
     const button = $('favorite-passage');
@@ -1311,6 +1352,20 @@ async function startPractice() {
             console.error(error);
         }
     };
+    $('global-stats-link').onclick = async event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (saving) return;
+        try {
+            await preserveAbandoned();
+            state.isComplete = true;
+            els.modalOverlay.hidden = true;
+            showPage('stats');
+            await renderHistory();
+        } catch (error) {
+            console.error(error);
+        }
+    };
     els.nextChapter.onclick = nextChapter;
     document.querySelector('.header-controls a[href="#practice-history"]').onclick = event => {
         event.preventDefault();
@@ -1431,6 +1486,8 @@ async function startPractice() {
 }
 
 function showPage(typing, updateLink = true) {
+    const globalStats = typing === 'stats';
+    typing = typing === true;
     stopWordReplay();
     $('favorite-passage').hidden = !typing;
     updateFavoriteButton();
@@ -1444,14 +1501,18 @@ function showPage(typing, updateLink = true) {
         setCopyMenuOpen(false);
     }
     document.querySelector('.header-controls .separator').hidden = !typing;
-    $('home-page').hidden = typing;
+    $('home-page').hidden = typing || globalStats;
+    $('stats-page').hidden = !globalStats;
+    $('global-stats-link').classList.toggle('active', globalStats);
+    if (globalStats) $('global-stats-link').setAttribute('aria-current', 'page');
+    else $('global-stats-link').removeAttribute('aria-current');
     $('typing-page').hidden = !typing;
     $('practice-history').hidden = true;
-    const url = typing ? `#typing/${passage.id}${parentQuery()}` : location.pathname;
-    if (updateLink && (typing ? location.hash !== url : Boolean(location.hash))) {
+    const url = typing ? `#typing/${passage.id}${parentQuery()}` : globalStats ? '#stats' : location.pathname;
+    if (updateLink && (typing || globalStats ? location.hash !== url : Boolean(location.hash))) {
         history.pushState(null, '', url);
     }
-    document.title = typing ? `${passage.label} · Bible Type Practice` : 'Bible Type Practice';
+    document.title = typing ? `${passage.label} · Bible Type Practice` : globalStats ? 'Global Stats · Bible Type Practice' : 'Bible Type Practice';
     if (!typing) els.hiddenInput.blur();
 }
 
@@ -1462,6 +1523,14 @@ async function restorePageFromLink() {
     const source = query.get('from');
     const from = source?.startsWith('#typing/') ? source : null;
     const parts = route.slice(1).split('/');
+    if (parts[0] === 'stats') {
+        await preserveAbandoned();
+        state.isComplete = true;
+        els.modalOverlay.hidden = true;
+        showPage('stats', false);
+        await renderHistory();
+        return;
+    }
     const id = parts[0] === 'typing' ? parts[1] : null;
     const selected = recentPassages.find(item => item.id === id);
     if (selected) {
