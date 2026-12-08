@@ -1439,9 +1439,8 @@ async function startPractice() {
         applyStatsVisibility();
         saveState();
     };
-    els.copyContext.onclick = toggleCopyMenu;
-    els.copyMenu.onclick = handleCopyMenuClick;
-    document.addEventListener('click', () => { setStatsMenuOpen(false); setCopyMenuOpen(false); });
+    els.copyContext.onclick = copyCurrentVerse;
+    document.addEventListener('click', () => setStatsMenuOpen(false));
     $('close-shortcut-help').onclick = () => $('shortcut-help').close();
     document.addEventListener('keydown', event => {
         if (document.querySelector('dialog[open]')) return;
@@ -1454,7 +1453,6 @@ async function startPractice() {
         if (event.key === 'Escape') {
             stopWordReplay();
             setStatsMenuOpen(false);
-            setCopyMenuOpen(false);
             return;
         }
         const key = event.key.toLowerCase();
@@ -1488,7 +1486,7 @@ async function startPractice() {
         }
         if (event.code === 'ShiftLeft') state.shiftHeld = 'left';
         if (event.code === 'ShiftRight') state.shiftHeld = 'right';
-        if (event.key === 'Escape') { setStatsMenuOpen(false); setCopyMenuOpen(false); }
+        if (event.key === 'Escape') setStatsMenuOpen(false);
         if (!$('typing-page').hidden && !event.target.closest('button, a, input, select, label') && !event.ctrlKey && !event.metaKey && !event.altKey && els.modalOverlay.hidden) focus();
     });
     document.addEventListener('keyup', event => {
@@ -1528,7 +1526,6 @@ function showPage(typing, updateLink = true) {
     els.copyContext.hidden = !typing;
     if (!typing) {
         setStatsMenuOpen(false);
-        setCopyMenuOpen(false);
     }
     document.querySelector('.header-controls .separator').hidden = !typing;
     $('home-page').hidden = typing || globalStats;

@@ -266,38 +266,6 @@ header {
     display: none;
 }
 
-.copy-menu {
-    position: absolute;
-    top: calc(100% + 0.5rem);
-    right: 2.75rem;
-    z-index: 20;
-    min-width: 15rem;
-    padding: 0.35rem;
-    background: var(--bg-secondary);
-    border: 1px solid rgba(100, 102, 105, 0.35);
-    border-radius: 6px;
-    box-shadow: 0 12px 24px rgba(0, 0, 0, 0.2);
-}
-
-.copy-menu button {
-    display: block;
-    width: 100%;
-    padding: 0.6rem 0.75rem;
-    background: none;
-    border: none;
-    border-radius: 4px;
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    text-align: left;
-    cursor: pointer;
-}
-
-.copy-menu button:hover {
-    background: rgba(100, 102, 105, 0.12);
-    color: var(--text);
-}
-
 .stats-visibility-control {
     position: relative;
 }
