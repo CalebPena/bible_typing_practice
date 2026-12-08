@@ -47,8 +47,8 @@ let attemptErrors = [];
 let wordTraces = {};
 let reviewResult = null;
 let completedAttempts = [];
-const ATTEMPT_ANALYSIS_VERSION = 1;
-const completedAnalysisCache = new Map();
+let attemptResultsCache = null;
+let attemptResultsLoading = null;
 let selectedAttemptIds = new Set();
 let selectionAnchor = null;
 let historySort = { key: 'completedAt', direction: -1 };
@@ -352,22 +352,7 @@ const ERROR_COLORS = {
     'wrong-shift': '#e5a00d', 'wrong-case': '#e55de5', 'too-early': '#5de5e5',
     'too-late': '#a0a0ff', duplicate: '#5de58d', adjacent: '#ffb366', other: 'var(--error)'
 };
-function cacheCompletedAnalysis(attempt, analysis) {
-    const entry = { id: attempt.id, version: ATTEMPT_ANALYSIS_VERSION, completedAt: attempt.completedAt,
-        duration: attempt.duration, schemaVersion: attempt.schemaVersion, eventCount: attempt.events?.length || 0,
-        analysis: structuredClone(analysis) };
-    completedAnalysisCache.set(attempt.id, entry);
-    databaseRequest('analysis', 'readwrite', store => store.put(entry)).catch(error => {
-        console.warn('Could not persist attempt analysis cache.', error);
-    });
-}
-
 function analyzeRecording(attempt, endTime = null) {
-    const cacheable = attempt.status === 'completed' && endTime === null;
-    const cached = cacheable && completedAnalysisCache.get(attempt.id);
-    if (cached && cached.version === ATTEMPT_ANALYSIS_VERSION && cached.completedAt === attempt.completedAt
-        && cached.duration === attempt.duration && cached.schemaVersion === attempt.schemaVersion
-        && cached.eventCount === (attempt.events?.length || 0)) return structuredClone(cached.analysis);
     const words = attempt.passage.verses.flatMap(verse => verse.text.trim().split(/\s+/));
     const events = attempt.events || [];
     const timings = {};
@@ -469,16 +454,34 @@ function analyzeRecording(attempt, endTime = null) {
             accuracy: total ? Math.round(correct / total * 100) : 100, mistakes: errors.size, time
         }, wordTimings: timings, errors: [...errors.values()], wordTraces: traces, finalState
     };
-    if (cacheable) cacheCompletedAnalysis(attempt, analysis);
     return analysis;
+}
+
+function summarizeAttempt(attempt, result = analyzeRecording(attempt).result) {
+    const { verses, ...passageInfo } = attempt.passage;
+    return { id: attempt.id, status: 'completed', completedAt: attempt.completedAt,
+        blindfoldMode: Boolean(attempt.blindfoldMode), passage: passageInfo, result,
+        characters: verses.flatMap(verse => verse.text.trim().split(/\s+/)).join(' ').length };
+}
+
+async function loadAttemptResults() {
+    if (attemptResultsCache) return attemptResultsCache;
+    if (!attemptResultsLoading) {
+        attemptResultsLoading = (async () => {
+            const attempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
+            attemptResultsCache = attempts.filter(attempt => attempt.status === 'completed').map(attempt => summarizeAttempt(attempt));
+            return attemptResultsCache;
+        })().finally(() => { attemptResultsLoading = null; });
+    }
+    return attemptResultsLoading;
 }
 
 function showPersonalBest(attempt, attempts) {
     const previous = attempts.filter(item => item.passage.id === attempt.passage.id && item.id !== attempt.id
         && Boolean(item.blindfoldMode) === Boolean(attempt.blindfoldMode)
         && item.status === 'completed' && item.completedAt <= attempt.completedAt)
-        .map(item => analyzeRecording(item).result);
-    const result = analyzeRecording(attempt).result;
+        .map(item => item.result);
+    const result = attempt.result;
     const records = [];
     const definitions = [
         { key: 'wpm', element: els.wpm, label: 'WPM', lower: false },
@@ -859,9 +862,9 @@ completeChapter = async function () {
         finalState: analysis.finalState
     };
     try {
-        const previousAttempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
+        const previousAttempts = await loadAttemptResults();
         await databaseRequest('attempts', 'readwrite', store => store.put(attempt));
-        cacheCompletedAnalysis(attempt, analysis);
+        attemptResultsCache = [...previousAttempts, summarizeAttempt(attempt, result)];
         recording = null;
         $('save-status').textContent = '';
         selectedAttemptIds = new Set([attempt.id]);
@@ -951,9 +954,7 @@ updateLocation = function () {
 };
 
 async function renderHistory() {
-    const attempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
-    const allCompleted = attempts.filter(attempt => attempt.status === 'completed')
-        .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
+    const allCompleted = await loadAttemptResults();
     completedAttempts = allCompleted;
     renderDailyPractice(allCompleted);
     const completed = allCompleted.filter(matchesAttemptMode);
@@ -1070,9 +1071,7 @@ async function renderHistory() {
 
 async function renderRecent(completed) {
     if (!completed) {
-        completed = (await databaseRequest('attempts', 'readonly', store => store.getAll()))
-            .filter(attempt => attempt.status === 'completed')
-            .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
+        completed = await loadAttemptResults();
     }
     completed = completed.filter(matchesAttemptMode);
     const container = $('recent-passages');
@@ -1165,7 +1164,7 @@ function renderDailyPractice(attempts) {
         day.time += time;
         if (attempt.passage.kind === 'practice') day.practice++;
         else day.count++;
-        day.characters += attempt.passage.verses.flatMap(verse => verse.text.trim().split(/\s+/)).join(' ').length;
+        day.characters += attempt.characters;
         day.accuracyTotal += attempt.result.accuracy * time;
     }
     const body = $('daily-practice-body');
@@ -1240,7 +1239,7 @@ async function selectPassage(selected, from = null) {
 async function startPractice() {
     const request = indexedDB.open('bibleTypingPractice', 2);
     request.onupgradeneeded = () => {
-        for (const name of ['attempts', 'passages', 'analysis']) {
+        for (const name of ['attempts', 'passages']) {
             if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name, { keyPath: 'id' });
         }
     };
@@ -1248,14 +1247,6 @@ async function startPractice() {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
     });
-    try {
-        const entries = await databaseRequest('analysis', 'readonly', store => store.getAll());
-        for (const entry of entries) {
-            if (entry.version === ATTEMPT_ANALYSIS_VERSION) completedAnalysisCache.set(entry.id, entry);
-        }
-    } catch (error) {
-        console.warn('Could not load attempt analysis cache.', error);
-    }
     const saved = JSON.parse(localStorage.getItem(PRACTICE_STATE_KEY) || '{}');
     blindfoldEnabled = Boolean(saved.blindfoldEnabled);
     state.blindfold = blindfoldEnabled;
@@ -1589,6 +1580,9 @@ function parentQuery() {
 
 async function openAttempt(attempt, selected = [attempt], from = passage?.id === attempt.passage.id ? parentLink : null) {
     if (saving) return;
+    selected = await Promise.all(selected.map(item => item.events ? item
+        : databaseRequest('attempts', 'readonly', store => store.get(item.id))));
+    attempt = selected.find(item => item.id === attempt.id);
     await preserveAbandoned();
     parentLink = attempt.passage.kind === 'practice' ? from : null;
     passage = attempt.passage;
