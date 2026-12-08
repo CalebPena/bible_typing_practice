@@ -5,6 +5,7 @@ let recording = null;
 let loadSequence = 0;
 let saving = false;
 let recentPassages = [];
+let passagesLoaded = false;
 let hidePractices = false;
 let parentLink = null;
 let startingPractice = false;
@@ -49,6 +50,7 @@ let reviewResult = null;
 let completedAttempts = [];
 let attemptResultsCache = null;
 let attemptResultsLoading = null;
+const passageResultsCache = new Map();
 let selectedAttemptIds = new Set();
 let selectionAnchor = null;
 let historySort = { key: 'completedAt', direction: -1 };
@@ -464,12 +466,21 @@ function summarizeAttempt(attempt, result = analyzeRecording(attempt).result) {
         characters: verses.flatMap(verse => verse.text.trim().split(/\s+/)).join(' ').length };
 }
 
-async function loadAttemptResults() {
+async function loadAttemptResults(passageId = null) {
+    if (passageId && !attemptResultsCache) {
+        if (!passageResultsCache.has(passageId)) {
+            const attempts = await databaseRequest('attempts', 'readonly', store => store.index('passageId').getAll(passageId));
+            passageResultsCache.set(passageId, attempts.filter(attempt => attempt.status === 'completed')
+                .map(attempt => summarizeAttempt(attempt, attempt.result || analyzeRecording(attempt).result)));
+        }
+        return passageResultsCache.get(passageId);
+    }
     if (attemptResultsCache) return attemptResultsCache;
     if (!attemptResultsLoading) {
         attemptResultsLoading = (async () => {
             const attempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
-            attemptResultsCache = attempts.filter(attempt => attempt.status === 'completed').map(attempt => summarizeAttempt(attempt));
+            attemptResultsCache = attempts.filter(attempt => attempt.status === 'completed')
+                .map(attempt => summarizeAttempt(attempt, attempt.result || analyzeRecording(attempt).result));
             return attemptResultsCache;
         })().finally(() => { attemptResultsLoading = null; });
     }
@@ -862,9 +873,11 @@ completeChapter = async function () {
         finalState: analysis.finalState
     };
     try {
-        const previousAttempts = await loadAttemptResults();
+        const previousAttempts = await loadAttemptResults(attempt.passage.id);
         await databaseRequest('attempts', 'readwrite', store => store.put(attempt));
-        attemptResultsCache = [...previousAttempts, summarizeAttempt(attempt, result)];
+        const summary = summarizeAttempt(attempt, result);
+        if (attemptResultsCache) attemptResultsCache = [...attemptResultsCache, summary];
+        passageResultsCache.set(attempt.passage.id, [...previousAttempts.filter(item => item.passage.id === attempt.passage.id), summary]);
         recording = null;
         $('save-status').textContent = '';
         selectedAttemptIds = new Set([attempt.id]);
@@ -954,15 +967,18 @@ updateLocation = function () {
 };
 
 async function renderHistory() {
-    const allCompleted = await loadAttemptResults();
+    const onPassage = !$('typing-page').hidden;
+    const allCompleted = await loadAttemptResults(onPassage ? passage?.id : null);
     completedAttempts = allCompleted;
-    renderDailyPractice(allCompleted);
+    if (!$('stats-page').hidden) renderDailyPractice(allCompleted);
     const completed = allCompleted.filter(matchesAttemptMode);
     const statsLink = document.querySelector('.header-controls a[href="#practice-history"]');
     statsLink.setAttribute('aria-label', 'View latest attempt');
     statsLink.title = completed.some(attempt => attempt.passage.id === passage?.id) ? 'View latest attempt' : 'No completed attempts yet';
-    renderRecent(completed);
-    els.overallProgress.textContent = allCompleted.length;
+    if (!$('home-page').hidden) await renderRecent(completed);
+    els.overallProgress.textContent = onPassage
+        ? await databaseRequest('attempts', 'readonly', store => store.index('status').count('completed'))
+        : allCompleted.length;
     const history = completed.filter(attempt => attempt.passage.id === passage?.id).sort((a, b) => b.completedAt - a.completedAt);
     $('attempt-bests').textContent = history.length
         ? `best ${Math.max(...history.map(attempt => attempt.result.wpm))} wpm · best ${Math.max(...history.map(attempt => attempt.result.cleanWpm))} cwpm · fastest ${(Math.min(...history.map(attempt => attempt.result.time)) / 1000).toFixed(2)}s`
@@ -1070,6 +1086,11 @@ async function renderHistory() {
 }
 
 async function renderRecent(completed) {
+    if ($('home-page').hidden) return;
+    if (!passagesLoaded) {
+        recentPassages = (await databaseRequest('passages', 'readonly', store => store.getAll())).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+        passagesLoaded = true;
+    }
     if (!completed) {
         completed = await loadAttemptResults();
     }
@@ -1224,9 +1245,9 @@ async function selectPassage(selected, from = null) {
         $('end-verse-select').value = selected.end === selected.start ? '' : selected.end;
         const existing = recentPassages.find(item => item.id === selected.id);
         await databaseRequest('passages', 'readwrite', store => store.put({ ...selected, favorite: existing?.favorite || false, lastUsedAt: Date.now() }));
-        recentPassages = (await databaseRequest('passages', 'readonly', store => store.getAll())).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+        const updated = { ...selected, favorite: existing?.favorite || false, lastUsedAt: Date.now() };
+        recentPassages = [updated, ...recentPassages.filter(item => item.id !== selected.id)];
         saveState();
-        renderRecent();
         $('create-passage-dialog').close();
         showPage(true);
         await fetchChapter();
@@ -1237,11 +1258,14 @@ async function selectPassage(selected, from = null) {
 }
 
 async function startPractice() {
-    const request = indexedDB.open('bibleTypingPractice', 2);
+    const request = indexedDB.open('bibleTypingPractice', 3);
     request.onupgradeneeded = () => {
         for (const name of ['attempts', 'passages']) {
             if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name, { keyPath: 'id' });
         }
+        const attempts = request.transaction.objectStore('attempts');
+        if (!attempts.indexNames.contains('passageId')) attempts.createIndex('passageId', 'passage.id');
+        if (!attempts.indexNames.contains('status')) attempts.createIndex('status', 'status');
     };
     practiceDB = await new Promise((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -1484,8 +1508,6 @@ async function startPractice() {
         if (event.key === 'Shift') state.shiftHeld = null;
     });
     window.addEventListener('blur', () => { capture('window-blur'); state.shiftHeld = null; });
-    recentPassages = (await databaseRequest('passages', 'readonly', store => store.getAll())).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
-    renderRecent();
     passage = saved.passage || null;
     if (passage) {
         $('book-select').value = passage.bookIndex;
@@ -1498,7 +1520,6 @@ async function startPractice() {
     window.addEventListener('popstate', () => {
         restorePageFromLink().catch(console.error);
     });
-    await renderHistory();
     setInterval(() => {
         if (state.verseStartTime && !state.isComplete) updateStats();
     }, 100);
@@ -1550,10 +1571,11 @@ async function restorePageFromLink() {
         return;
     }
     const id = parts[0] === 'typing' ? parts[1] : null;
-    const selected = recentPassages.find(item => item.id === id);
+    const selected = id ? await databaseRequest('passages', 'readonly', store => store.get(id)) : null;
+    if (selected && !recentPassages.some(item => item.id === id)) recentPassages.push(selected);
     if (selected) {
         const attempts = parts[2] === 'review' || parts[2] === 'attempt'
-            ? await databaseRequest('attempts', 'readonly', store => store.getAll()) : [];
+            ? await loadAttemptResults(id) : [];
         const attempt = attempts.filter(attempt => attempt.passage.id === selected.id && attempt.status === 'completed' && matchesAttemptMode(attempt))
             .sort((a, b) => b.completedAt - a.completedAt)[0];
         if (attempt && attempt.passage.id === selected.id && attempt.status === 'completed') {
@@ -1566,6 +1588,7 @@ async function restorePageFromLink() {
         state.isComplete = true;
         els.modalOverlay.hidden = true;
         showPage(false);
+        await renderHistory();
     }
 }
 
