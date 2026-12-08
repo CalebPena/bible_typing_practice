@@ -5,6 +5,7 @@ let recording = null;
 let loadSequence = 0;
 let saving = false;
 let recentPassages = [];
+let passagesLoaded = false;
 let hidePractices = false;
 let parentLink = null;
 let startingPractice = false;
@@ -106,6 +107,9 @@ let attemptErrors = [];
 let wordTraces = {};
 let reviewResult = null;
 let completedAttempts = [];
+let attemptResultsCache = null;
+let attemptResultsLoading = null;
+const passageResultsCache = new Map();
 let selectedAttemptIds = new Set();
 let selectionAnchor = null;
 let historySort = { key: 'completedAt', direction: -1 };
@@ -402,7 +406,10 @@ const originalApplyStatsVisibility = applyStatsVisibility;
 applyStatsVisibility = function () {
     originalApplyStatsVisibility();
     updateRaceCaret();
-    els.statsBar.hidden = !['wpm', 'cleanWpm', 'accuracy', 'timer'].some(key => state.statVisibility[key]);
+    if (reviewResult) {
+        document.querySelectorAll('[data-stat-display]').forEach(element => { element.hidden = false; });
+    }
+    els.statsBar.hidden = !reviewResult && !['wpm', 'cleanWpm', 'accuracy', 'timer'].some(key => state.statVisibility[key]);
 };
 const ERROR_COLORS = {
     'wrong-shift': '#e5a00d', 'wrong-case': '#e55de5', 'too-early': '#5de5e5',
@@ -503,21 +510,50 @@ function analyzeRecording(attempt, endTime = null) {
     const chars = finalState.wordIndex >= words.length ? words.join(' ').length
         : words.slice(0, finalState.wordIndex).reduce((sum, word) => sum + word.length + 1, 0) + finalState.inputValue.length;
     const cleanTime = Math.max(0, time - correctionTime);
-    return {
+    const analysis = {
         result: {
             wpm: time > 0 ? Math.round(chars * 12000 / time) : 0,
             cleanWpm: cleanTime > 0 ? Math.round(chars * 12000 / cleanTime) : 0,
             accuracy: total ? Math.round(correct / total * 100) : 100, mistakes: errors.size, time
         }, wordTimings: timings, errors: [...errors.values()], wordTraces: traces, finalState
     };
+    return analysis;
+}
+
+function summarizeAttempt(attempt, result = analyzeRecording(attempt).result) {
+    const { verses, ...passageInfo } = attempt.passage;
+    return { id: attempt.id, status: 'completed', completedAt: attempt.completedAt,
+        blindfoldMode: Boolean(attempt.blindfoldMode), passage: passageInfo, result,
+        characters: verses.flatMap(verse => verse.text.trim().split(/\s+/)).join(' ').length };
+}
+
+async function loadAttemptResults(passageId = null) {
+    if (passageId && !attemptResultsCache) {
+        if (!passageResultsCache.has(passageId)) {
+            const attempts = await databaseRequest('attempts', 'readonly', store => store.index('passageId').getAll(passageId));
+            passageResultsCache.set(passageId, attempts.filter(attempt => attempt.status === 'completed')
+                .map(attempt => summarizeAttempt(attempt, attempt.result || analyzeRecording(attempt).result)));
+        }
+        return passageResultsCache.get(passageId);
+    }
+    if (attemptResultsCache) return attemptResultsCache;
+    if (!attemptResultsLoading) {
+        attemptResultsLoading = (async () => {
+            const attempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
+            attemptResultsCache = attempts.filter(attempt => attempt.status === 'completed')
+                .map(attempt => summarizeAttempt(attempt, attempt.result || analyzeRecording(attempt).result));
+            return attemptResultsCache;
+        })().finally(() => { attemptResultsLoading = null; });
+    }
+    return attemptResultsLoading;
 }
 
 function showPersonalBest(attempt, attempts) {
     const previous = attempts.filter(item => item.passage.id === attempt.passage.id && item.id !== attempt.id
         && Boolean(item.blindfoldMode) === Boolean(attempt.blindfoldMode)
         && item.status === 'completed' && item.completedAt <= attempt.completedAt)
-        .map(item => analyzeRecording(item).result);
-    const result = analyzeRecording(attempt).result;
+        .map(item => item.result);
+    const result = attempt.result;
     const records = [];
     const definitions = [
         { key: 'wpm', element: els.wpm, label: 'WPM', lower: false },
@@ -581,18 +617,19 @@ function renderReview() {
         const time = wordTimings[index] || 0;
         return aggregateWordStats?.[index]?.average ?? (time > 0 ? word.length * 12000 / time : 0);
     });
-    const slowest = Math.min(...speeds);
-    const fastest = Math.max(...speeds);
+    const baselineWpm = reviewResult?.wpm || 0;
+    const colorCeiling = baselineWpm > 0 ? baselineWpm * 2 : Math.max(...speeds);
+    const slowest = Math.min(Math.min(...speeds), colorCeiling);
+    const fastest = Math.min(Math.max(...speeds), colorCeiling);
     const verse = $('review-verse');
     verse.replaceChildren();
     state.words.forEach((word, wordIndex) => {
         const element = document.createElement('span');
         element.className = 'review-word';
-        const ratio = fastest === slowest ? 0.5 : (speeds[wordIndex] - slowest) / (fastest - slowest);
+        const ratio = fastest === slowest ? 1 : Math.min(1, Math.max(0, (speeds[wordIndex] - slowest) / (fastest - slowest)));
         element.style.color = `hsl(${ratio * 120} 65% 58%)`;
         const wordErrors = attemptErrors.filter(error => error.wordIndex === wordIndex);
-        const averageSpeed = speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length;
-        const difference = averageSpeed > 0 ? Math.round((speeds[wordIndex] / averageSpeed - 1) * 100) : 0;
+        const difference = baselineWpm > 0 ? Math.round((speeds[wordIndex] / baselineWpm - 1) * 100) : 0;
         element.tabIndex = 0;
         if (replayAttempts.length) {
             element.onpointerdown = event => {
@@ -716,6 +753,7 @@ function renderReview() {
     els.typingArea.hidden = true;
     $('practice-results').hidden = false;
     $('practice-history').hidden = false;
+    applyStatsVisibility();
     els.hiddenInput.blur();
 }
 
@@ -896,8 +934,11 @@ completeChapter = async function () {
         finalState: analysis.finalState
     };
     try {
-        const previousAttempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
+        const previousAttempts = await loadAttemptResults(attempt.passage.id);
         await databaseRequest('attempts', 'readwrite', store => store.put(attempt));
+        const summary = summarizeAttempt(attempt, result);
+        if (attemptResultsCache) attemptResultsCache = [...attemptResultsCache, summary];
+        passageResultsCache.set(attempt.passage.id, [...previousAttempts.filter(item => item.passage.id === attempt.passage.id), summary]);
         recording = null;
         $('save-status').textContent = '';
         selectedAttemptIds = new Set([attempt.id]);
@@ -935,6 +976,7 @@ fetchChapter = async function () {
     $('race-caret').hidden = true;
     state.blindfold = blindfoldEnabled;
     reviewResult = null;
+    applyStatsVisibility();
     for (const element of [els.wpm, els.cleanWpm, $('timer')]) element.classList.remove('personal-best-stat');
     aggregateWordStats = null;
     replayAttempt = null;
@@ -988,21 +1030,28 @@ updateLocation = function () {
 };
 
 async function renderHistory() {
-    const attempts = await databaseRequest('attempts', 'readonly', store => store.getAll());
-    const allCompleted = attempts.filter(attempt => attempt.status === 'completed')
-        .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
+    const onPassage = !$('typing-page').hidden;
+    const allCompleted = await loadAttemptResults(onPassage ? passage?.id : null);
     completedAttempts = allCompleted;
-    if (!state.isComplete) {
-        raceAttempt = allCompleted.filter(attempt => attempt.passage.id === passage?.id
+    if (onPassage && !state.isComplete) {
+        const targetPassageId = passage?.id;
+        const best = allCompleted.filter(attempt => attempt.passage.id === targetPassageId
             && Boolean(attempt.blindfoldMode) === Boolean(state.blindfold))
             .sort((a, b) => b.result.wpm - a.result.wpm || a.result.time - b.result.time)[0] || null;
+        const target = best ? await databaseRequest('attempts', 'readonly', store => store.get(best.id)) : null;
+        if (passage?.id === targetPassageId && !state.isComplete) {
+            raceAttempt = target ? { ...target, result: best.result } : null;
+        }
     }
+    if (!$('stats-page').hidden) renderDailyPractice(allCompleted);
     const completed = allCompleted.filter(matchesAttemptMode);
     const statsLink = document.querySelector('.header-controls a[href="#practice-history"]');
     statsLink.setAttribute('aria-label', 'View latest attempt');
     statsLink.title = completed.some(attempt => attempt.passage.id === passage?.id) ? 'View latest attempt' : 'No completed attempts yet';
-    renderRecent(completed);
-    els.overallProgress.textContent = allCompleted.length;
+    if (!$('home-page').hidden) await renderRecent(completed);
+    els.overallProgress.textContent = onPassage
+        ? await databaseRequest('attempts', 'readonly', store => store.index('status').count('completed'))
+        : allCompleted.length;
     const history = completed.filter(attempt => attempt.passage.id === passage?.id).sort((a, b) => b.completedAt - a.completedAt);
     $('attempt-bests').textContent = history.length
         ? `best ${Math.max(...history.map(attempt => attempt.result.wpm))} wpm · best ${Math.max(...history.map(attempt => attempt.result.cleanWpm))} cwpm · fastest ${(Math.min(...history.map(attempt => attempt.result.time)) / 1000).toFixed(2)}s`
@@ -1110,10 +1159,13 @@ async function renderHistory() {
 }
 
 async function renderRecent(completed) {
+    if ($('home-page').hidden) return;
+    if (!passagesLoaded) {
+        recentPassages = (await databaseRequest('passages', 'readonly', store => store.getAll())).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+        passagesLoaded = true;
+    }
     if (!completed) {
-        completed = (await databaseRequest('attempts', 'readonly', store => store.getAll()))
-            .filter(attempt => attempt.status === 'completed')
-            .map(attempt => ({ ...attempt, result: analyzeRecording(attempt).result }));
+        completed = await loadAttemptResults();
     }
     completed = completed.filter(matchesAttemptMode);
     const container = $('recent-passages');
@@ -1182,9 +1234,7 @@ async function renderRecent(completed) {
         star.onclick = async () => {
             star.disabled = true;
             try {
-                const updated = { ...recent, favorite: !recent.favorite };
-                await databaseRequest('passages', 'readwrite', store => store.put(updated));
-                recentPassages = recentPassages.map(item => item.id === recent.id ? updated : item);
+                await togglePassageFavorite(recent);
                 renderRecent(completed);
             } catch (error) {
                 $('practice-message').textContent = 'Could not save this favorite. Try again.';
@@ -1195,6 +1245,69 @@ async function renderRecent(completed) {
         card.append(open, star);
         container.append(card);
     }
+}
+
+function renderDailyPractice(attempts) {
+    const days = new Map();
+    for (const attempt of [...attempts].sort((a, b) => a.completedAt - b.completedAt)) {
+        const date = new Date(attempt.completedAt);
+        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        if (!days.has(key)) days.set(key, { date, time: 0, count: 0, practice: 0, characters: 0, attemptTime: 0, attemptCharacters: 0, accuracyTotal: 0 });
+        const day = days.get(key);
+        const time = attempt.result.time;
+        day.time += time;
+        if (attempt.passage.kind === 'practice') day.practice++;
+        else {
+            day.count++;
+            day.attemptTime += time;
+            day.attemptCharacters += attempt.characters;
+            day.accuracyTotal += attempt.result.accuracy * time;
+        }
+        day.characters += attempt.characters;
+    }
+    const body = $('daily-practice-body');
+    body.replaceChildren();
+    if (!days.size) {
+        const row = body.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 7;
+        cell.textContent = 'Complete a passage to see your daily practice.';
+        return;
+    }
+    for (const [, day] of [...days].sort(([a], [b]) => b.localeCompare(a))) {
+        const seconds = Math.floor(day.time / 1000);
+        const values = [
+            day.date.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }),
+            `${Math.floor(seconds / 60)}m ${seconds % 60}s`,
+            day.attemptTime > 0 ? Math.round(day.attemptCharacters * 12000 / day.attemptTime) : '—',
+            day.attemptTime > 0 ? `${Math.round(day.accuracyTotal / day.attemptTime)}%` : '—',
+            day.characters.toLocaleString(), day.count.toLocaleString(), day.practice.toLocaleString()
+        ];
+        const row = body.insertRow();
+        for (const value of values) row.insertCell().textContent = value;
+        row.cells[1].title = 'Total typing time from completed attempts';
+        row.cells[2].title = 'WPM from completed passage attempts only';
+        row.cells[3].title = 'Time-weighted accuracy from completed passage attempts only';
+        row.cells[5].title = 'Completed passage attempts';
+        row.cells[6].title = 'Completed word-practice sessions';
+    }
+}
+
+function updateFavoriteButton() {
+    const favorite = Boolean(recentPassages.find(item => item.id === passage?.id)?.favorite);
+    const button = $('favorite-passage');
+    button.classList.toggle('active', favorite);
+    button.querySelector('svg').setAttribute('fill', favorite ? 'currentColor' : 'none');
+    button.setAttribute('aria-pressed', String(favorite));
+    button.setAttribute('aria-label', favorite ? 'Unstar passage' : 'Star passage');
+    button.title = favorite ? 'Unstar passage' : 'Star passage';
+}
+
+async function togglePassageFavorite(selected) {
+    const updated = { ...selected, favorite: !selected.favorite };
+    await databaseRequest('passages', 'readwrite', store => store.put(updated));
+    recentPassages = recentPassages.map(item => item.id === selected.id ? updated : item);
+    updateFavoriteButton();
 }
 
 async function selectPassage(selected, from = null) {
@@ -1210,9 +1323,9 @@ async function selectPassage(selected, from = null) {
         $('end-verse-select').value = selected.end === selected.start ? '' : selected.end;
         const existing = recentPassages.find(item => item.id === selected.id);
         await databaseRequest('passages', 'readwrite', store => store.put({ ...selected, favorite: existing?.favorite || false, lastUsedAt: Date.now() }));
-        recentPassages = (await databaseRequest('passages', 'readonly', store => store.getAll())).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+        const updated = { ...selected, favorite: existing?.favorite || false, lastUsedAt: Date.now() };
+        recentPassages = [updated, ...recentPassages.filter(item => item.id !== selected.id)];
         saveState();
-        renderRecent();
         $('create-passage-dialog').close();
         showPage(true);
         await fetchChapter();
@@ -1223,10 +1336,14 @@ async function selectPassage(selected, from = null) {
 }
 
 async function startPractice() {
-    const request = indexedDB.open('bibleTypingPractice', 1);
+    const request = indexedDB.open('bibleTypingPractice', 3);
     request.onupgradeneeded = () => {
-        request.result.createObjectStore('attempts', { keyPath: 'id' });
-        request.result.createObjectStore('passages', { keyPath: 'id' });
+        for (const name of ['attempts', 'passages']) {
+            if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name, { keyPath: 'id' });
+        }
+        const attempts = request.transaction.objectStore('attempts');
+        if (!attempts.indexNames.contains('passageId')) attempts.createIndex('passageId', 'passage.id');
+        if (!attempts.indexNames.contains('status')) attempts.createIndex('status', 'status');
     };
     practiceDB = await new Promise((resolve, reject) => {
         request.onsuccess = () => resolve(request.result);
@@ -1272,6 +1389,21 @@ async function startPractice() {
         };
     }
     hidePractices = Boolean(saved.hidePractices);
+    $('favorite-passage').onclick = async () => {
+        const selected = recentPassages.find(item => item.id === passage?.id);
+        if (!selected) return;
+        const button = $('favorite-passage');
+        button.disabled = true;
+        try {
+            await togglePassageFavorite(selected);
+            renderRecent();
+        } catch (error) {
+            $('typing-message').textContent = 'Could not save this favorite. Try again.';
+            console.error(error);
+        } finally {
+            button.disabled = false;
+        }
+    };
     $('hide-practices').checked = hidePractices;
     $('hide-practices').onchange = event => {
         hidePractices = event.target.checked;
@@ -1344,6 +1476,20 @@ async function startPractice() {
             console.error(error);
         }
     };
+    $('global-stats-link').onclick = async event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (saving) return;
+        try {
+            await preserveAbandoned();
+            state.isComplete = true;
+            els.modalOverlay.hidden = true;
+            showPage('stats');
+            await renderHistory();
+        } catch (error) {
+            console.error(error);
+        }
+    };
     els.nextChapter.onclick = nextChapter;
     document.querySelector('.header-controls a[href="#practice-history"]').onclick = event => {
         event.preventDefault();
@@ -1387,9 +1533,8 @@ async function startPractice() {
         applyStatsVisibility();
         saveState();
     };
-    els.copyContext.onclick = toggleCopyMenu;
-    els.copyMenu.onclick = handleCopyMenuClick;
-    document.addEventListener('click', () => { setStatsMenuOpen(false); setCopyMenuOpen(false); });
+    els.copyContext.onclick = copyCurrentVerse;
+    document.addEventListener('click', () => setStatsMenuOpen(false));
     $('close-shortcut-help').onclick = () => $('shortcut-help').close();
     document.addEventListener('keydown', event => {
         if (document.querySelector('dialog[open]')) return;
@@ -1402,7 +1547,6 @@ async function startPractice() {
         if (event.key === 'Escape') {
             stopWordReplay();
             setStatsMenuOpen(false);
-            setCopyMenuOpen(false);
             return;
         }
         const key = event.key.toLowerCase();
@@ -1436,15 +1580,13 @@ async function startPractice() {
         }
         if (event.code === 'ShiftLeft') state.shiftHeld = 'left';
         if (event.code === 'ShiftRight') state.shiftHeld = 'right';
-        if (event.key === 'Escape') { setStatsMenuOpen(false); setCopyMenuOpen(false); }
+        if (event.key === 'Escape') setStatsMenuOpen(false);
         if (!$('typing-page').hidden && !event.target.closest('button, a, input, select, label') && !event.ctrlKey && !event.metaKey && !event.altKey && els.modalOverlay.hidden) focus();
     });
     document.addEventListener('keyup', event => {
         if (event.key === 'Shift') state.shiftHeld = null;
     });
     window.addEventListener('blur', () => { capture('window-blur'); state.shiftHeld = null; });
-    recentPassages = (await databaseRequest('passages', 'readonly', store => store.getAll())).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
-    renderRecent();
     passage = saved.passage || null;
     if (passage) {
         $('book-select').value = passage.bookIndex;
@@ -1457,14 +1599,17 @@ async function startPractice() {
     window.addEventListener('popstate', () => {
         restorePageFromLink().catch(console.error);
     });
-    await renderHistory();
     setInterval(() => {
         if (state.verseStartTime && !state.isComplete) updateStats();
     }, 100);
 }
 
 function showPage(typing, updateLink = true) {
+    const globalStats = typing === 'stats';
+    typing = typing === true;
     stopWordReplay();
+    $('favorite-passage').hidden = !typing;
+    updateFavoriteButton();
     if (!typing) $('practice-results').hidden = true;
     document.querySelector('.header-controls a[href="#practice-history"]').hidden = !typing;
     document.querySelector('.stats-visibility-control').hidden = !typing;
@@ -1472,17 +1617,20 @@ function showPage(typing, updateLink = true) {
     els.copyContext.hidden = !typing;
     if (!typing) {
         setStatsMenuOpen(false);
-        setCopyMenuOpen(false);
     }
     document.querySelector('.header-controls .separator').hidden = !typing;
-    $('home-page').hidden = typing;
+    $('home-page').hidden = typing || globalStats;
+    $('stats-page').hidden = !globalStats;
+    $('global-stats-link').classList.toggle('active', globalStats);
+    if (globalStats) $('global-stats-link').setAttribute('aria-current', 'page');
+    else $('global-stats-link').removeAttribute('aria-current');
     $('typing-page').hidden = !typing;
     $('practice-history').hidden = true;
-    const url = typing ? `#typing/${passage.id}${parentQuery()}` : location.pathname;
-    if (updateLink && (typing ? location.hash !== url : Boolean(location.hash))) {
+    const url = typing ? `#typing/${passage.id}${parentQuery()}` : globalStats ? '#stats' : location.pathname;
+    if (updateLink && (typing || globalStats ? location.hash !== url : Boolean(location.hash))) {
         history.pushState(null, '', url);
     }
-    document.title = typing ? `${passage.label} · Bible Type Practice` : 'Bible Type Practice';
+    document.title = typing ? `${passage.label} · Bible Type Practice` : globalStats ? 'Global Stats · Bible Type Practice' : 'Bible Type Practice';
     if (!typing) els.hiddenInput.blur();
 }
 
@@ -1493,11 +1641,20 @@ async function restorePageFromLink() {
     const source = query.get('from');
     const from = source?.startsWith('#typing/') ? source : null;
     const parts = route.slice(1).split('/');
+    if (parts[0] === 'stats') {
+        await preserveAbandoned();
+        state.isComplete = true;
+        els.modalOverlay.hidden = true;
+        showPage('stats', false);
+        await renderHistory();
+        return;
+    }
     const id = parts[0] === 'typing' ? parts[1] : null;
-    const selected = recentPassages.find(item => item.id === id);
+    const selected = id ? await databaseRequest('passages', 'readonly', store => store.get(id)) : null;
+    if (selected && !recentPassages.some(item => item.id === id)) recentPassages.push(selected);
     if (selected) {
         const attempts = parts[2] === 'review' || parts[2] === 'attempt'
-            ? await databaseRequest('attempts', 'readonly', store => store.getAll()) : [];
+            ? await loadAttemptResults(id) : [];
         const attempt = attempts.filter(attempt => attempt.passage.id === selected.id && attempt.status === 'completed' && matchesAttemptMode(attempt))
             .sort((a, b) => b.completedAt - a.completedAt)[0];
         if (attempt && attempt.passage.id === selected.id && attempt.status === 'completed') {
@@ -1510,6 +1667,7 @@ async function restorePageFromLink() {
         state.isComplete = true;
         els.modalOverlay.hidden = true;
         showPage(false);
+        await renderHistory();
     }
 }
 
@@ -1524,6 +1682,9 @@ function parentQuery() {
 
 async function openAttempt(attempt, selected = [attempt], from = passage?.id === attempt.passage.id ? parentLink : null) {
     if (saving) return;
+    selected = await Promise.all(selected.map(item => item.events ? item
+        : databaseRequest('attempts', 'readonly', store => store.get(item.id))));
+    attempt = selected.find(item => item.id === attempt.id);
     await preserveAbandoned();
     parentLink = attempt.passage.kind === 'practice' ? from : null;
     passage = attempt.passage;

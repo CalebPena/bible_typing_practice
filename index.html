@@ -12,7 +12,13 @@
             <a href="index.html" id="home-link" class="logo" aria-label="Bible Type home">bible<span class="accent">type</span></a>
             <div class="header-controls">
                 <span class="version-label">ESV</span>
+                <a id="global-stats-link" href="#stats" class="control-btn" title="Global stats" aria-label="Global stats">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="display:block"><path d="M3 3v18h18M7 14l4-5 4 3 6-7"></path></svg>
+                </a>
                 <div class="separator"></div>
+                <button id="favorite-passage" class="control-btn" type="button" aria-label="Star passage" aria-pressed="false" title="Star passage" hidden>
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="display:block"><path d="m12 3 2.8 5.7 6.3.9-4.5 4.4 1.1 6.2-5.7-3-5.7 3 1.1-6.2-4.5-4.4 6.3-.9Z"></path></svg>
+                </button>
                 <button id="blindfold-mode" class="control-btn" type="button" aria-label="Toggle blindfold mode" aria-pressed="false" title="Blindfold mode: off">
                     <svg class="icon blindfold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                         <path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 4.2A11 11 0 0 1 12 4c7 0 11 8 11 8a18 18 0 0 1-3.4 4.3M6.5 6.5A21 21 0 0 0 1 12s4 8 11 8a12 12 0 0 0 5.5-1.5"></path>
@@ -49,19 +55,12 @@
                         <line x1="10" y1="14" x2="21" y2="3"></line>
                     </svg>
                 </a>
-                <button id="copy-context" class="control-btn" aria-label="Copy context for AI" aria-haspopup="true" aria-expanded="false">
+                <button id="copy-context" class="control-btn" type="button" aria-label="Copy current verse as context" title="Copy current verse as context">
                     <svg class="icon copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                     </svg>
                 </button>
-                <div id="copy-menu" class="copy-menu" hidden>
-                    <button type="button" data-copy-action="last-verse">copy last verse</button>
-                    <button type="button" data-copy-action="current-verse">copy current verse</button>
-                    <button type="button" data-copy-action="meaning-previous-chapter">what is the meaning?</button>
-                    <button type="button" data-copy-action="current-chapter-summary">summarize current chapter so far</button>
-                    <button type="button" data-copy-action="previous-chapter-summary">summarize previous chapter</button>
-                </div>
                 <button id="theme-toggle" class="control-btn" aria-label="Toggle theme">
                     <svg class="icon sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="5"></circle>
@@ -77,7 +76,19 @@
         <div id="home-page">
         <div class="home-heading">
             <h1>your passages</h1>
-            <button id="create-passage" class="next-btn" aria-haspopup="dialog" aria-controls="create-passage-dialog">+ create new</button>
+            <div class="home-actions">
+                <div class="home-filters">
+                    <button id="home-filter-toggle" class="home-filter-toggle" type="button" popovertarget="home-filter-menu" aria-label="Filter passages">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"></path></svg>
+                        filters
+                    </button>
+                    <div id="home-filter-menu" class="home-filter-menu" popover>
+                        <label class="home-filter"><input id="hide-practices" type="checkbox"> hide practices</label>
+                        <label class="mode-filter">attempts <select id="home-mode-filter"><option value="all">all modes</option><option value="normal">normal only</option><option value="blindfold">blindfold only</option></select></label>
+                    </div>
+                </div>
+                <button id="create-passage" class="next-btn" aria-haspopup="dialog" aria-controls="create-passage-dialog">+ create new</button>
+            </div>
         </div>
         <dialog id="create-passage-dialog" class="create-passage-dialog" aria-labelledby="create-passage-title">
         <h2 id="create-passage-title">create new passage</h2>
@@ -93,9 +104,20 @@
         </form>
         <p id="practice-message" role="status"></p>
         </dialog>
-        <label class="home-filter"><input id="hide-practices" type="checkbox"> hide practices</label>
-        <label class="mode-filter">attempts <select id="home-mode-filter"><option value="all">all modes</option><option value="normal">normal only</option><option value="blindfold">blindfold only</option></select></label>
         <div id="recent-passages" class="passage-grid" aria-label="Recent passages"></div>
+        </div>
+        <div id="stats-page" hidden>
+        <div class="home-heading"><h1>global stats</h1></div>
+        <section class="daily-practice" aria-labelledby="daily-practice-title">
+            <h2 id="daily-practice-title">daily practice</h2>
+            <p>Completed attempts across all passages and modes.</p>
+            <div class="daily-practice-scroll">
+                <table>
+                    <thead><tr><th scope="col">date</th><th scope="col">time</th><th scope="col">wpm</th><th scope="col">accuracy</th><th scope="col">characters</th><th scope="col">attempts</th><th scope="col">practice</th></tr></thead>
+                    <tbody id="daily-practice-body"></tbody>
+                </table>
+            </div>
+        </section>
         </div>
         <div id="typing-page" hidden>
         <div class="stats-bar">
@@ -202,7 +224,7 @@
         </section>
     </div>
 
-    <script src="app.js?v=20261203-3"></script>
+    <script src="app.js?v=20261208-1"></script>
     <script src="practice.js?v=20261208-1"></script>
 </body>
 </html>

@@ -576,7 +576,6 @@ const els = {
     copyright: document.querySelector('.copyright'),
     openBible: $('open-bible'),
     copyContext: $('copy-context'),
-    copyMenu: $('copy-menu'),
 };
 
 // Load/Save State
@@ -808,80 +807,8 @@ function getVerseFromLoadedChapter(verseNumber) {
     } : null;
 }
 
-async function getChapterVerses(bookIndex, chapter) {
-    const cacheKey = getCacheKey(bookIndex, chapter);
-    if (!chapterCache[cacheKey]) {
-        chapterCache[cacheKey] = await fetchESV(BIBLE_BOOKS[bookIndex].name, chapter);
-    }
-    return chapterCache[cacheKey];
-}
-
-function getPreviousChapterPosition() {
-    let bookIndex = state.currentBookIndex;
-    let chapter = state.currentChapter - 1;
-
-    if (chapter < 1) {
-        bookIndex--;
-        if (bookIndex < 0) return null;
-        chapter = BIBLE_BOOKS[bookIndex].chapters;
-    }
-
-    return { bookIndex, chapter };
-}
-
-async function getLastVerse() {
-    const currentVerse = getCurrentVerseNumber();
-
-    if (currentVerse > 1) {
-        return getVerseFromLoadedChapter(currentVerse - 1);
-    }
-
-    const previousChapter = getPreviousChapterPosition();
-    if (!previousChapter) return null;
-
-    const verses = await getChapterVerses(previousChapter.bookIndex, previousChapter.chapter);
-    const lastVerse = verses[verses.length - 1];
-    if (!lastVerse) return null;
-
-    return {
-        bookName: BIBLE_BOOKS[previousChapter.bookIndex].name,
-        chapter: previousChapter.chapter,
-        number: lastVerse.number,
-        text: lastVerse.text.replace(/\s+/g, ' ').trim()
-    };
-}
-
 function formatVerseForAI(verse) {
     return `<context>${verse.bookName} ${verse.chapter}:${verse.number}: ${verse.text}\n</context>`;
-}
-
-function formatChapterSummaryForAI(bookName, chapter, verses) {
-    const firstVerse = verses[0]?.number || 1;
-    const lastVerse = verses[verses.length - 1]?.number || firstVerse;
-    return `<context>Summarize ${bookName} ${chapter}:${firstVerse}-${lastVerse}\n</context>`;
-}
-
-function formatCurrentChapterSummaryForAI(bookName, chapter, throughVerse, verses) {
-    const firstVerse = verses
-        .filter(verse => verse.number <= throughVerse)
-        [0]?.number || 1;
-    return `<context>Summarize ${bookName} ${chapter}:${firstVerse}-${throughVerse}\n</context>`;
-}
-
-function formatChapterMeaningForAI(bookName, chapter, verses) {
-    const firstVerse = verses[0]?.number || 1;
-    const lastVerse = verses[verses.length - 1]?.number || firstVerse;
-    return `<context>What is the meaning of ${bookName} ${chapter}:${firstVerse}-${lastVerse}\n</context>`;
-}
-
-function setCopyMenuOpen(isOpen) {
-    els.copyMenu.hidden = !isOpen;
-    els.copyContext.setAttribute('aria-expanded', String(isOpen));
-}
-
-function toggleCopyMenu(event) {
-    event.stopPropagation();
-    setCopyMenuOpen(els.copyMenu.hidden);
 }
 
 async function copyText(text) {
@@ -890,39 +817,10 @@ async function copyText(text) {
     setTimeout(() => els.copyContext.classList.remove('copied'), 1000);
 }
 
-async function handleCopyMenuClick(event) {
-    const option = event.target.closest('[data-copy-action]');
-    if (!option) return;
-
-    const action = option.dataset.copyAction;
-    setCopyMenuOpen(false);
-
+async function copyCurrentVerse() {
     try {
-        if (action === 'last-verse') {
-            const verse = await getLastVerse();
-            if (verse) await copyText(formatVerseForAI(verse));
-        } else if (action === 'current-verse') {
-            const verse = getVerseFromLoadedChapter(getCurrentVerseNumber());
-            if (verse) await copyText(formatVerseForAI(verse));
-        } else if (action === 'meaning-previous-chapter') {
-            const previousChapter = getPreviousChapterPosition();
-            if (previousChapter) {
-                const verses = await getChapterVerses(previousChapter.bookIndex, previousChapter.chapter);
-                const bookName = BIBLE_BOOKS[previousChapter.bookIndex].name;
-                await copyText(formatChapterMeaningForAI(bookName, previousChapter.chapter, verses));
-            }
-        } else if (action === 'current-chapter-summary') {
-            const bookName = BIBLE_BOOKS[state.currentBookIndex].name;
-            const verses = await getChapterVerses(state.currentBookIndex, state.currentChapter);
-            await copyText(formatCurrentChapterSummaryForAI(bookName, state.currentChapter, getCurrentVerseNumber(), verses));
-        } else if (action === 'previous-chapter-summary') {
-            const previousChapter = getPreviousChapterPosition();
-            if (previousChapter) {
-                const verses = await getChapterVerses(previousChapter.bookIndex, previousChapter.chapter);
-                const bookName = BIBLE_BOOKS[previousChapter.bookIndex].name;
-                await copyText(formatChapterSummaryForAI(bookName, previousChapter.chapter, verses));
-            }
-        }
+        const verse = getVerseFromLoadedChapter(getCurrentVerseNumber());
+        if (verse) await copyText(formatVerseForAI(verse));
     } catch (err) {
         console.error('Failed to copy AI context:', err);
     }
@@ -2401,7 +2299,6 @@ async function init() {
     els.themeToggle.addEventListener('click', toggleTheme);
     els.statsToggle.addEventListener('click', e => {
         e.stopPropagation();
-        setCopyMenuOpen(false);
         const willOpen = els.statsMenu.hidden;
         setStatsMenuOpen(willOpen);
         if (!willOpen) focus();
@@ -2424,15 +2321,13 @@ async function init() {
             }
         });
     }
-    if (els.copyContext && els.copyMenu) {
-        els.copyContext.addEventListener('click', e => {
+    if (els.copyContext) {
+        els.copyContext.addEventListener('click', () => {
             setStatsMenuOpen(false);
-            toggleCopyMenu(e);
+            copyCurrentVerse();
         });
-        els.copyMenu.addEventListener('click', handleCopyMenuClick);
     }
     document.addEventListener('click', () => {
-        setCopyMenuOpen(false);
         setStatsMenuOpen(false);
     });
     els.nextChapter.addEventListener('click', nextChapter);
